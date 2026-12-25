@@ -2,48 +2,429 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Mon App Test</title>
-  <link rel="manifest" href="./manifest.json">
-  <meta name="theme-color" content="#0f766e">
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #0f172a; color: #f8fafc; }
-    header { border-bottom: 1px solid #334155; padding-bottom: 10px; margin-bottom: 14px; }
-    nav { display: flex; gap: 8px; margin-bottom: 14px; }
-    button { background: #0f766e; color: #fff; border: 0; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
-    .card { background: #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-    .sig { opacity: 0.7; font-size: 12px; }
-  </style>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>KG Alarme GPS</title>
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <header>
-    <h1>Mon App Test</h1>
-    <div class="sig">com.kelegn.app1 • # Kele-GN #</div>
+  <header class="topbar">
+    <div>
+      <h1>KG Alarme GPS</h1>
+      <div class="sub"># Kele-GN #</div>
+    </div>
+    <button class="btn-lock" id="btn-lock-now" title="Verrouiller">🔒</button>
   </header>
-  <nav>
-    <button data-kg-nav="home">Accueil</button>
-    <button data-kg-nav="notes">Notes</button>
-    <button data-kg-nav="info">Système</button>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="alarms">⏰ Alarmes</button>
+    <button class="tab" data-tab="gps">📍 GPS</button>
+    <button class="tab" data-tab="sec">👆 Sécurité</button>
   </nav>
-  <section class="card" data-kg-view="home">
-    <p>Application générée depuis le Dépôt Universel <code>mon-usine-apps</code>.</p>
-    <div id="status">Initialisation…</div>
+
+  <!-- ONGLET 1 : ALARMES -->
+  <section class="panel active" id="panel-alarms">
+    <div class="card center">
+      <div class="clock" id="clock">00:00:00</div>
+      <div class="muted" id="date-label">—</div>
+    </div>
+
+    <div class="card">
+      <h2>Nouvelle alarme</h2>
+      <div class="row">
+        <input type="time" id="alarm-time" value="07:00">
+        <input type="text" id="alarm-label" placeholder="Libellé (ex: Prière, Travail)">
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-add-alarm">+ Ajouter</button>
+        <button class="btn sec" id="btn-test-alarm">🔔 Tester son</button>
+      </div>
+      <div class="quick-row">
+        <button class="chip" data-cd="1">+1 min</button>
+        <button class="chip" data-cd="5">+5 min</button>
+        <button class="chip" data-cd="10">+10 min</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Mes alarmes</h2>
+      <div id="alarms-list"></div>
+    </div>
   </section>
-  <section class="card" data-kg-view="notes" hidden><p>Module Notes prêt.</p></section>
-  <section class="card" data-kg-view="info" hidden><pre id="diag" style="white-space:pre-wrap;font-size:12px;"></pre></section>
-  <script type="module">
-    import { loadApp } from "../../core/loader.js";
-    const app = await loadApp("./config.json");
-    document.getElementById("status").textContent =
-      `Plugins actifs : ${Object.keys(app.plugins).join(", ") || "aucun"}`;
-    document.getElementById("diag").textContent = JSON.stringify({
-      app_id: app.config.app_id,
-      slug: app.config.slug,
-      signature: app.config.signature,
-      plugins: Object.keys(app.plugins),
-      errors: app.errors
-    }, null, 2);
-    app.plugins.toast?.show(`${app.config.name} prêt`, { type: "success" });
-  </script>
+
+  <!-- ONGLET 2 : GPS & GÉOFENCE -->
+  <section class="panel" id="panel-gps">
+    <div class="card">
+      <h2>Position GPS</h2>
+      <div class="gps-grid">
+        <div><span class="muted">Latitude</span><div class="mono" id="gps-lat">—</div></div>
+        <div><span class="muted">Longitude</span><div class="mono" id="gps-lng">—</div></div>
+      </div>
+      <div class="muted" id="gps-acc" style="margin-top:8px;">GPS en attente.</div>
+      <div class="muted" id="gps-dist" style="margin-top:4px;color:#2dd4bf;"></div>
+      <div class="row">
+        <button class="btn" id="btn-gps-once">📍 Localiser</button>
+        <button class="btn sec" id="btn-gps-watch">Démarrer suivi GPS</button>
+      </div>
+      <a id="gps-map-link" href="#" target="_blank" rel="noopener" style="display:none;margin-top:8px;">Ouvrir sur la carte →</a>
+    </div>
+
+    <div class="card">
+      <h2>Alarme de zone (Géofence)</h2>
+      <div class="row">
+        <div>
+          <label>Rayon (mètres)</label>
+          <input type="number" id="zone-radius" value="200" min="20">
+        </div>
+        <div>
+          <label>Déclencher</label>
+          <select id="zone-mode">
+            <option value="enter">À l'approche</option>
+            <option value="exit">À la sortie</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-save-zone">Enregistrer ici</button>
+        <button class="btn sec" id="btn-clear-zone">Effacer zone</button>
+      </div>
+      <div class="muted" id="zone-info" style="margin-top:8px;">Aucune zone cible définie.</div>
+    </div>
+  </section>
+
+  <!-- ONGLET 3 : EMPREINTE & PIN -->
+  <section class="panel" id="panel-sec">
+    <div class="card">
+      <h2>Empreinte biométrique (WebAuthn)</h2>
+      <div class="muted" id="bio-status">Vérification…</div>
+      <button class="btn" id="btn-setup-bio">👆 Activer mon empreinte</button>
+    </div>
+
+    <div class="card">
+      <h2>Code PIN de secours (SHA-256)</h2>
+      <div class="muted" id="pin-status">Aucun code PIN défini</div>
+      <input type="password" id="pin-input" inputmode="numeric" maxlength="8" placeholder="4 à 8 chiffres">
+      <button class="btn sec" id="btn-save-pin">Enregistrer le PIN</button>
+    </div>
+
+    <div class="card">
+      <label class="toggle">
+        <input type="checkbox" id="chk-lock-stop">
+        <span>Exiger empreinte/PIN pour arrêter une alarme</span>
+      </label>
+      <button class="btn danger" id="btn-clear-sec">Réinitialiser le verrouillage</button>
+    </div>
+  </section>
+
+  <!-- ÉCRAN DE SONNERIE -->
+  <div class="overlay" id="ring-overlay">
+    <div class="overlay-card center">
+      <div class="big-ico">⏰</div>
+      <h2 id="ring-label">Alarme</h2>
+      <button class="btn danger" id="btn-stop-ring">Arrêter l'alarme</button>
+      <button class="btn sec" id="btn-snooze">Répéter (+5 min)</button>
+    </div>
+  </div>
+
+  <!-- ÉCRAN DE VERROUILLAGE -->
+  <div class="overlay" id="lock-overlay">
+    <div class="overlay-card center">
+      <div class="big-ico">🔒</div>
+      <h2>KG Alarme GPS</h2>
+      <div class="muted" id="lock-sub">Déverrouille l'application</div>
+      <button class="btn" id="btn-unlock-bio">👆 Empreinte digitale</button>
+      <input type="password" id="unlock-pin" inputmode="numeric" maxlength="8" placeholder="Code PIN de secours">
+      <button class="btn sec" id="btn-unlock-pin">Déverrouiller avec PIN</button>
+      <div class="err-msg" id="lock-msg"></div>
+    </div>
+  </div>
+
+  <div id="toast-box"></div>
+  <script src="./app.js"></script>
+</body>
+</html><!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>KG Alarme GPS</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>KG Alarme GPS</h1>
+      <div class="sub"># Kele-GN #</div>
+    </div>
+    <button class="btn-lock" id="btn-lock-now" title="Verrouiller">🔒</button>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="alarms">⏰ Alarmes</button>
+    <button class="tab" data-tab="gps">📍 GPS</button>
+    <button class="tab" data-tab="sec">👆 Sécurité</button>
+  </nav>
+
+  <!-- ONGLET 1 : ALARMES -->
+  <section class="panel active" id="panel-alarms">
+    <div class="card center">
+      <div class="clock" id="clock">00:00:00</div>
+      <div class="muted" id="date-label">—</div>
+    </div>
+
+    <div class="card">
+      <h2>Nouvelle alarme</h2>
+      <div class="row">
+        <input type="time" id="alarm-time" value="07:00">
+        <input type="text" id="alarm-label" placeholder="Libellé (ex: Prière, Travail)">
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-add-alarm">+ Ajouter</button>
+        <button class="btn sec" id="btn-test-alarm">🔔 Tester son</button>
+      </div>
+      <div class="quick-row">
+        <button class="chip" data-cd="1">+1 min</button>
+        <button class="chip" data-cd="5">+5 min</button>
+        <button class="chip" data-cd="10">+10 min</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Mes alarmes</h2>
+      <div id="alarms-list"></div>
+    </div>
+  </section>
+
+  <!-- ONGLET 2 : GPS & GÉOFENCE -->
+  <section class="panel" id="panel-gps">
+    <div class="card">
+      <h2>Position GPS</h2>
+      <div class="gps-grid">
+        <div><span class="muted">Latitude</span><div class="mono" id="gps-lat">—</div></div>
+        <div><span class="muted">Longitude</span><div class="mono" id="gps-lng">—</div></div>
+      </div>
+      <div class="muted" id="gps-acc" style="margin-top:8px;">GPS en attente.</div>
+      <div class="muted" id="gps-dist" style="margin-top:4px;color:#2dd4bf;"></div>
+      <div class="row">
+        <button class="btn" id="btn-gps-once">📍 Localiser</button>
+        <button class="btn sec" id="btn-gps-watch">Démarrer suivi GPS</button>
+      </div>
+      <a id="gps-map-link" href="#" target="_blank" rel="noopener" style="display:none;margin-top:8px;">Ouvrir sur la carte →</a>
+    </div>
+
+    <div class="card">
+      <h2>Alarme de zone (Géofence)</h2>
+      <div class="row">
+        <div>
+          <label>Rayon (mètres)</label>
+          <input type="number" id="zone-radius" value="200" min="20">
+        </div>
+        <div>
+          <label>Déclencher</label>
+          <select id="zone-mode">
+            <option value="enter">À l'approche</option>
+            <option value="exit">À la sortie</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-save-zone">Enregistrer ici</button>
+        <button class="btn sec" id="btn-clear-zone">Effacer zone</button>
+      </div>
+      <div class="muted" id="zone-info" style="margin-top:8px;">Aucune zone cible définie.</div>
+    </div>
+  </section>
+
+  <!-- ONGLET 3 : EMPREINTE & PIN -->
+  <section class="panel" id="panel-sec">
+    <div class="card">
+      <h2>Empreinte biométrique (WebAuthn)</h2>
+      <div class="muted" id="bio-status">Vérification…</div>
+      <button class="btn" id="btn-setup-bio">👆 Activer mon empreinte</button>
+    </div>
+
+    <div class="card">
+      <h2>Code PIN de secours (SHA-256)</h2>
+      <div class="muted" id="pin-status">Aucun code PIN défini</div>
+      <input type="password" id="pin-input" inputmode="numeric" maxlength="8" placeholder="4 à 8 chiffres">
+      <button class="btn sec" id="btn-save-pin">Enregistrer le PIN</button>
+    </div>
+
+    <div class="card">
+      <label class="toggle">
+        <input type="checkbox" id="chk-lock-stop">
+        <span>Exiger empreinte/PIN pour arrêter une alarme</span>
+      </label>
+      <button class="btn danger" id="btn-clear-sec">Réinitialiser le verrouillage</button>
+    </div>
+  </section>
+
+  <!-- ÉCRAN DE SONNERIE -->
+  <div class="overlay" id="ring-overlay">
+    <div class="overlay-card center">
+      <div class="big-ico">⏰</div>
+      <h2 id="ring-label">Alarme</h2>
+      <button class="btn danger" id="btn-stop-ring">Arrêter l'alarme</button>
+      <button class="btn sec" id="btn-snooze">Répéter (+5 min)</button>
+    </div>
+  </div>
+
+  <!-- ÉCRAN DE VERROUILLAGE -->
+  <div class="overlay" id="lock-overlay">
+    <div class="overlay-card center">
+      <div class="big-ico">🔒</div>
+      <h2>KG Alarme GPS</h2>
+      <div class="muted" id="lock-sub">Déverrouille l'application</div>
+      <button class="btn" id="btn-unlock-bio">👆 Empreinte digitale</button>
+      <input type="password" id="unlock-pin" inputmode="numeric" maxlength="8" placeholder="Code PIN de secours">
+      <button class="btn sec" id="btn-unlock-pin">Déverrouiller avec PIN</button>
+      <div class="err-msg" id="lock-msg"></div>
+    </div>
+  </div>
+
+  <div id="toast-box"></div>
+  <script src="./app.js"></script>
+</body>
+</html><!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+  <title>KG Alarme GPS</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>KG Alarme GPS</h1>
+      <div class="sub"># Kele-GN #</div>
+    </div>
+    <button class="btn-lock" id="btn-lock-now" title="Verrouiller">🔒</button>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="alarms">⏰ Alarmes</button>
+    <button class="tab" data-tab="gps">📍 GPS</button>
+    <button class="tab" data-tab="sec">👆 Sécurité</button>
+  </nav>
+
+  <!-- ONGLET 1 : ALARMES -->
+  <section class="panel active" id="panel-alarms">
+    <div class="card center">
+      <div class="clock" id="clock">00:00:00</div>
+      <div class="muted" id="date-label">—</div>
+    </div>
+
+    <div class="card">
+      <h2>Nouvelle alarme</h2>
+      <div class="row">
+        <input type="time" id="alarm-time" value="07:00">
+        <input type="text" id="alarm-label" placeholder="Libellé (ex: Prière, Travail)">
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-add-alarm">+ Ajouter</button>
+        <button class="btn sec" id="btn-test-alarm">🔔 Tester son</button>
+      </div>
+      <div class="quick-row">
+        <button class="chip" data-cd="1">+1 min</button>
+        <button class="chip" data-cd="5">+5 min</button>
+        <button class="chip" data-cd="10">+10 min</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Mes alarmes</h2>
+      <div id="alarms-list"></div>
+    </div>
+  </section>
+
+  <!-- ONGLET 2 : GPS & GÉOFENCE -->
+  <section class="panel" id="panel-gps">
+    <div class="card">
+      <h2>Position GPS</h2>
+      <div class="gps-grid">
+        <div><span class="muted">Latitude</span><div class="mono" id="gps-lat">—</div></div>
+        <div><span class="muted">Longitude</span><div class="mono" id="gps-lng">—</div></div>
+      </div>
+      <div class="muted" id="gps-acc" style="margin-top:8px;">GPS en attente.</div>
+      <div class="muted" id="gps-dist" style="margin-top:4px;color:#2dd4bf;"></div>
+      <div class="row">
+        <button class="btn" id="btn-gps-once">📍 Localiser</button>
+        <button class="btn sec" id="btn-gps-watch">Démarrer suivi GPS</button>
+      </div>
+      <a id="gps-map-link" href="#" target="_blank" rel="noopener" style="display:none;margin-top:8px;">Ouvrir sur la carte →</a>
+    </div>
+
+    <div class="card">
+      <h2>Alarme de zone (Géofence)</h2>
+      <div class="row">
+        <div>
+          <label>Rayon (mètres)</label>
+          <input type="number" id="zone-radius" value="200" min="20">
+        </div>
+        <div>
+          <label>Déclencher</label>
+          <select id="zone-mode">
+            <option value="enter">À l'approche</option>
+            <option value="exit">À la sortie</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-save-zone">Enregistrer ici</button>
+        <button class="btn sec" id="btn-clear-zone">Effacer zone</button>
+      </div>
+      <div class="muted" id="zone-info" style="margin-top:8px;">Aucune zone cible définie.</div>
+    </div>
+  </section>
+
+  <!-- ONGLET 3 : EMPREINTE & PIN -->
+  <section class="panel" id="panel-sec">
+    <div class="card">
+      <h2>Empreinte biométrique (WebAuthn)</h2>
+      <div class="muted" id="bio-status">Vérification…</div>
+      <button class="btn" id="btn-setup-bio">👆 Activer mon empreinte</button>
+    </div>
+
+    <div class="card">
+      <h2>Code PIN de secours (SHA-256)</h2>
+      <div class="muted" id="pin-status">Aucun code PIN défini</div>
+      <input type="password" id="pin-input" inputmode="numeric" maxlength="8" placeholder="4 à 8 chiffres">
+      <button class="btn sec" id="btn-save-pin">Enregistrer le PIN</button>
+    </div>
+
+    <div class="card">
+      <label class="toggle">
+        <input type="checkbox" id="chk-lock-stop">
+        <span>Exiger empreinte/PIN pour arrêter une alarme</span>
+      </label>
+      <button class="btn danger" id="btn-clear-sec">Réinitialiser le verrouillage</button>
+    </div>
+  </section>
+
+  <!-- ÉCRAN DE SONNERIE -->
+  <div class="overlay" id="ring-overlay">
+    <div class="overlay-card center">
+      <div class="big-ico">⏰</div>
+      <h2 id="ring-label">Alarme</h2>
+      <button class="btn danger" id="btn-stop-ring">Arrêter l'alarme</button>
+      <button class="btn sec" id="btn-snooze">Répéter (+5 min)</button>
+    </div>
+  </div>
+
+  <!-- ÉCRAN DE VERROUILLAGE -->
+  <div class="overlay" id="lock-overlay">
+    <div class="overlay-card center">
+      <div class="big-ico">🔒</div>
+      <h2>KG Alarme GPS</h2>
+      <div class="muted" id="lock-sub">Déverrouille l'application</div>
+      <button class="btn" id="btn-unlock-bio">👆 Empreinte digitale</button>
+      <input type="password" id="unlock-pin" inputmode="numeric" maxlength="8" placeholder="Code PIN de secours">
+      <button class="btn sec" id="btn-unlock-pin">Déverrouiller avec PIN</button>
+      <div class="err-msg" id="lock-msg"></div>
+    </div>
+  </div>
+
+  <div id="toast-box"></div>
+  <script src="./app.js"></script>
 </body>
 </html>
