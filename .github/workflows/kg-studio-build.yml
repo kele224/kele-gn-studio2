@@ -1,0 +1,128 @@
+name: "KG-Studio Build (Multi-Stack)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "Identifiant reverse-DNS (ex: com.kelegn.monapp)"
+        required: true
+        type: string
+      slug:
+        description: "Slug de l'app dans apps/<slug>/"
+        required: true
+        type: string
+      name:
+        description: "Nom de l'application"
+        required: true
+        type: string
+      version_name:
+        description: "versionName (ex: 1.0.0)"
+        required: false
+        default: "1.0.0"
+        type: string
+      version_code:
+        description: "versionCode (entier)"
+        required: false
+        default: "1"
+        type: string
+      stack:
+        description: "Stack cible"
+        required: true
+        type: choice
+        options: [web-pwa, capacitor, kotlin-java, flutter-dart, native-ndk]
+      signature:
+        description: "Signature obligatoire"
+        required: false
+        default: "# Kele-GN #"
+        type: string
+  repository_dispatch:
+    types: [kg-studio-build]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: "1. Validation pré-build"
+    runs-on: ubuntu-latest
+    outputs:
+      app_id: ${{ steps.vars.outputs.app_id }}
+      slug: ${{ steps.vars.outputs.slug }}
+      name: ${{ steps.vars.outputs.name }}
+      version_name: ${{ steps.vars.outputs.version_name }}
+      version_code: ${{ steps.vars.outputs.version_code }}
+      stack: ${{ steps.vars.outputs.stack }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: vars
+        env:
+          IN_APP_ID: ${{ github.event.inputs.app_id || github.event.client_payload.app_id }}
+          IN_SLUG: ${{ github.event.inputs.slug || github.event.client_payload.slug }}
+          IN_NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
+          IN_VNAME: ${{ github.event.inputs.version_name || github.event.client_payload.version_name || '1.0.0' }}
+          IN_VCODE: ${{ github.event.inputs.version_code || github.event.client_payload.version_code || '1' }}
+          IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'web-pwa' }}
+        run: |
+          set -euo pipefail
+          echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$' || { echo "ERREUR: app_id invalide"; exit 1; }
+          echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$' || { echo "ERREUR: slug invalide"; exit 1; }
+          [ -d "apps/$IN_SLUG" ] || { echo "ERREUR: apps/$IN_SLUG introuvable"; exit 1; }
+          {
+            echo "app_id=$IN_APP_ID"
+            echo "slug=$IN_SLUG"
+            echo "name=$IN_NAME"
+            echo "version_name=$IN_VNAME"
+            echo "version_code=$IN_VCODE"
+            echo "stack=$IN_STACK"
+          } >> "$GITHUB_OUTPUT"
+
+  build-web-pwa:
+    name: "2. Build Web / PWA"
+    needs: validate
+    if: needs.validate.outputs.stack == 'web-pwa'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - env:
+          SLUG: ${{ needs.validate.outputs.slug }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/core out/apps
+          cp -r core/. out/core/
+          cp -r "apps/${SLUG}" "out/apps/${SLUG}"
+          sha256sum "out/apps/${SLUG}/config.json" > out/build.sha256
+          echo "Build Web/PWA prêt pour ${APP_ID}" > out/BUILD_INFO.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-pwa-${{ needs.validate.outputs.slug }}
+          path: out/
+
+  build-native:
+    name: "2. Build Stack Native"
+    needs: validate
+    if: needs.validate.outputs.stack != 'web-pwa'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - env:
+          STACK: ${{ needs.validate.outputs.stack }}
+          SLUG: ${{ needs.validate.outputs.slug }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+        run: |
+          mkdir -p out
+          echo "ready:${STACK}:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
+          if [ "$STACK" = "kotlin-java" ] && [ -f "apps/${SLUG}/gradlew" ]; then
+            cd "apps/${SLUG}" && chmod +x gradlew && ./gradlew assembleDebug
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.validate.outputs.stack }}-${{ needs.validate.outputs.slug }}
+          path: out/
