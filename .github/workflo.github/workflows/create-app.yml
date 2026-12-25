@@ -1,0 +1,51 @@
+name: "Créer une App (create-app)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Slug de l'app (ex: mon-app)"
+        required: true
+        type: string
+      name:
+        description: "Nom affiché de l'app"
+        required: true
+        type: string
+      app_id:
+        description: "Identifiant reverse-DNS (ex: com.kelegn.monapp)"
+        required: true
+        type: string
+      signature:
+        description: "Signature obligatoire"
+        required: false
+        default: "# Kele-GN #"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  create-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Générer apps/<slug>/
+        env:
+          APP_SLUG: ${{ github.event.inputs.slug }}
+          APP_NAME: ${{ github.event.inputs.name }}
+          APP_ID: ${{ github.event.inputs.app_id }}
+          APP_SIGNATURE: ${{ github.event.inputs.signature }}
+        run: node scripts/create-app.mjs
+      - name: Commiter uniquement apps/<slug>/
+        env:
+          APP_SLUG: ${{ github.event.inputs.slug }}
+        run: |
+          git config user.name "kg-bot"
+          git config user.email "kg-bot@users.noreply.github.com"
+          git add "apps/${APP_SLUG}"
+          git diff --cached --quiet && echo "Aucun changement" && exit 0
+          git commit -m "feat(app): créer apps/${APP_SLUG} (# Kele-GN #)"
+          git push
