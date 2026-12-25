@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>__APP_NAME__</title>
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#0f766e">
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #0f172a; color: #f8fafc; }
+    header { border-bottom: 1px solid #334155; padding-bottom: 10px; margin-bottom: 14px; }
+    nav { display: flex; gap: 8px; margin-bottom: 14px; }
+    button { background: #0f766e; color: #fff; border: 0; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+    .card { background: #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    .sig { opacity: 0.7; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>__APP_NAME__</h1>
+    <div class="sig">__APP_ID__ • __APP_SIGNATURE__</div>
+  </header>
+  <nav>
+    <button data-kg-nav="home">Accueil</button>
+    <button data-kg-nav="notes">Notes</button>
+    <button data-kg-nav="info">Système</button>
+  </nav>
+  <section class="card" data-kg-view="home">
+    <p>Application générée depuis le Dépôt Universel <code>mon-usine-apps</code>.</p>
+    <div id="status">Initialisation…</div>
+  </section>
+  <section class="card" data-kg-view="notes" hidden><p>Module Notes prêt.</p></section>
+  <section class="card" data-kg-view="info" hidden><pre id="diag" style="white-space:pre-wrap;font-size:12px;"></pre></section>
+  <script type="module">
+    import { loadApp } from "../../core/loader.js";
+    const app = await loadApp("./config.json");
+    document.getElementById("status").textContent =
+      `Plugins actifs : ${Object.keys(app.plugins).join(", ") || "aucun"}`;
+    document.getElementById("diag").textContent = JSON.stringify({
+      app_id: app.config.app_id,
+      slug: app.config.slug,
+      signature: app.config.signature,
+      plugins: Object.keys(app.plugins),
+      errors: app.errors
+    }, null, 2);
+    app.plugins.toast?.show(`${app.config.name} prêt`, { type: "success" });
+  </script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# Kele-GN # — Fichiers ignorés
+node_modules/
+dist/
+build/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+.env
+.env.*
+.DS_Store
+*.log
