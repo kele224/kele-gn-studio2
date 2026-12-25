@@ -1,0 +1,12 @@
+{
+  "slug": "app1",
+  "name": "Mon App Test",
+  "app_id": "com.kelegn.app1",
+  "signature": "# Kele-GN #",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "corePath": "../../core/plugins",
+  "swPath": "./sw.js",
+  "defaultRoute": "home",
+  "plugins": ["storage", "offline-sw", "toast", "router", "notes", "backup-json"]
+}

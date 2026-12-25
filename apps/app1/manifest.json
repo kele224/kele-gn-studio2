@@ -1,0 +1,11 @@
+{
+  "id": "com.kelegn.app1",
+  "name": "Mon App Test",
+  "short_name": "app1",
+  "description": "Mon App Test — # Kele-GN #",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f766e",
+  "icons": []
+}
