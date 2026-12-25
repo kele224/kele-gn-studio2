@@ -20,27 +20,14 @@ jobs:
       - name: Checkout du dépôt
         uses: actions/checkout@v4
 
-      - name: Générer l'arborescence, le cœur, les plugins et les workflows
+      - name: "1/4 - Créer dossiers, base et core/loader.js"
         env:
           FORCE_OVERWRITE: ${{ github.event.inputs.force_overwrite }}
         run: |
           set -euo pipefail
-
-          write_file() {
-            local target="$1"
-            if [ -f "$target" ] && [ "${FORCE_OVERWRITE:-false}" != "true" ]; then
-              echo "SKIP (existe déjà): $target"
-              cat > /dev/null
-              return 0
-            fi
-            mkdir -p "$(dirname "$target")"
-            cat > "$target"
-            echo "OK: $target"
-          }
-
           mkdir -p core/plugins template-app/assets apps scripts .github/workflows
 
-          write_file ".gitignore" <<'__EOF__'
+          cat > .gitignore <<'__EOF__'
           # Kele-GN # — Fichiers ignorés
           node_modules/
           dist/
@@ -56,22 +43,17 @@ jobs:
           *.log
           __EOF__
 
-          write_file "apps/.gitkeep" <<'__EOF__'
-          # Les applications générées sont créées dans apps/<slug>/
-          __EOF__
+          echo "# Les applications générées sont créées dans apps/<slug>/" > apps/.gitkeep
+          echo "# Placez ici icon.png (1024x1024), splash.png et autres ressources" > template-app/assets/.gitkeep
 
-          write_file "template-app/assets/.gitkeep" <<'__EOF__'
-          # Placez ici icon.png (1024x1024), splash.png et autres ressources
-          __EOF__
-
-          write_file "README.md" <<'__EOF__'
+          cat > README.md <<'__EOF__'
           # mon-usine-apps — Dépôt Universel
 
           Signature : `# Kele-GN #`
 
           Dépôt modulaire (Template Repository + Plugins) destiné à générer et compiler des applications Web/PWA et Android (WebView, Capacitor, Kotlin/Java, Flutter/Dart, NDK) **sans jamais modifier `core/`**.
 
-          > **Note** : KG-Studio est un outil externe et ne réside **pas** dans ce dépôt. Il déclenche les workflows via l'API GitHub (`workflow_dispatch` / `repository_dispatch`).
+          > **Note** : KG-Studio est un outil externe et ne réside **pas** dans ce dépôt.
 
           ## Arborescence
 
@@ -81,16 +63,10 @@ jobs:
           - `apps/<slug>/` : applications générées et isolées
           - `scripts/create-app.mjs` : script d'initialisation sécurisé (UTF-8, anti-écrasement)
           - `.github/workflows/create-app.yml` : création d'une app depuis Actions ou API
-          - `.github/workflows/kg-studio-build.yml` : pipeline multi-stacks (Web/PWA, Capacitor, Kotlin/Java, Flutter/Dart, NDK)
-
-          ## Utilisation rapide
-
-          1. **Créer une app** : Actions → *Créer une App (create-app)* → Run workflow.
-          2. **Compiler une app** : Actions → *KG-Studio Build (Multi-Stack)* → choisir `stack`, `app_id`, `slug`, etc.
-          3. **Secrets Android** (optionnel pour release signée) : `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+          - `.github/workflows/kg-studio-build.yml` : pipeline multi-stacks
           __EOF__
 
-          write_file "core/loader.js" <<'__EOF__'
+          cat > core/loader.js <<'__EOF__'
           /**
            * Dépôt Universel — Chargeur dynamique de plugins
            * Signature : # Kele-GN #
@@ -144,7 +120,11 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/storage.js" <<'__EOF__'
+      - name: "2/4 - Créer les plugins (partie 1/2)"
+        run: |
+          set -euo pipefail
+
+          cat > core/plugins/storage.js <<'__EOF__'
           /**
            * Plugin storage — Stockage local isolé par app_id/slug avec repli mémoire
            * Signature : # Kele-GN #
@@ -226,7 +206,7 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/offline-sw.js" <<'__EOF__'
+          cat > core/plugins/offline-sw.js <<'__EOF__'
           /**
            * Plugin offline-sw — Enregistrement résilient du Service Worker
            * Signature : # Kele-GN #
@@ -253,7 +233,7 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/toast.js" <<'__EOF__'
+          cat > core/plugins/toast.js <<'__EOF__'
           /**
            * Plugin toast — Notifications visuelles légères
            * Signature : # Kele-GN #
@@ -310,7 +290,7 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/router.js" <<'__EOF__'
+          cat > core/plugins/router.js <<'__EOF__'
           /**
            * Plugin router — Navigation multi-vues légère via hash
            * Signature : # Kele-GN #
@@ -360,7 +340,7 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/audio-player.js" <<'__EOF__'
+          cat > core/plugins/audio-player.js <<'__EOF__'
           /**
            * Plugin audio-player — Lecteur audio persistant + MediaSession résilient
            * Signature : # Kele-GN #
@@ -404,17 +384,17 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/dict-loader.js" <<'__EOF__'
+          cat > core/plugins/dict-loader.js <<'__EOF__'
           /**
            * Plugin dict-loader — Indexation, normalisation arabe & pagination
            * Signature : # Kele-GN #
            */
           export function normalizeArabic(text = "") {
             return String(text)
-              .replace(/[\u064B-\u065F\u0670\u0640]/g, "") // diacritiques & tatweel
-              .replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627") // alef variants
-              .replace(/\u0629/g, "\u0647") // ta marbuta -> ha
-              .replace(/\u0649/g, "\u064A") // alef maqsura -> ya
+              .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+              .replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627")
+              .replace(/\u0629/g, "\u0647")
+              .replace(/\u0649/g, "\u064A")
               .trim()
               .toLowerCase();
           }
@@ -457,7 +437,11 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/alarms.js" <<'__EOF__'
+      - name: "3/4 - Créer les plugins (partie 2/2) et template-app"
+        run: |
+          set -euo pipefail
+
+          cat > core/plugins/alarms.js <<'__EOF__'
           /**
            * Plugin alarms — Alarmes, compte à rebours & bip Web Audio de repli
            * Signature : # Kele-GN #
@@ -518,7 +502,7 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/prayer-qibla.js" <<'__EOF__'
+          cat > core/plugins/prayer-qibla.js <<'__EOF__'
           /**
            * Plugin prayer-qibla — Azimut Qibla & heures indicatives de prière
            * Signature : # Kele-GN #
@@ -568,15 +552,11 @@ jobs:
               };
             };
 
-            return {
-              computeQiblaBearing,
-              getPosition,
-              estimateTimes
-            };
+            return { computeQiblaBearing, getPosition, estimateTimes };
           }
           __EOF__
 
-          write_file "core/plugins/security-pin.js" <<'__EOF__'
+          cat > core/plugins/security-pin.js <<'__EOF__'
           /**
            * Plugin security-pin — Verrouillage PIN/SHA-256 & code de récupération
            * Signature : # Kele-GN #
@@ -586,7 +566,6 @@ jobs:
               const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
               return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
             }
-            // Repli déterministe minimal si crypto.subtle est indisponible (HTTP non sécurisé)
             let h1 = 0xdeadbeef ^ text.length;
             let h2 = 0x41c6ce57 ^ text.length;
             for (let i = 0; i < text.length; i++) {
@@ -630,7 +609,7 @@ jobs:
           }
           __EOF__
 
-          write_file "core/plugins/notes.js" <<'__EOF__'
+          cat > core/plugins/notes.js <<'__EOF__'
           /**
            * Plugin notes — Bloc-notes multi-pages avec export texte/JSON
            * Signature : # Kele-GN #
@@ -646,12 +625,7 @@ jobs:
               list: getAll,
               create(title = "Note", content = "") {
                 const list = getAll();
-                const page = {
-                  id: `note-${Date.now()}`,
-                  title,
-                  content,
-                  updatedAt: new Date().toISOString()
-                };
+                const page = { id: `note-${Date.now()}`, title, content, updatedAt: new Date().toISOString() };
                 list.unshift(page);
                 saveAll(list);
                 return page;
@@ -667,15 +641,13 @@ jobs:
                 saveAll(getAll().filter((p) => p.id !== id));
               },
               exportText() {
-                return getAll()
-                  .map((p) => `# ${p.title}\n${p.content}\n`)
-                  .join("\n---\n");
+                return getAll().map((p) => `# ${p.title}\n${p.content}\n`).join("\n---\n");
               }
             };
           }
           __EOF__
 
-          write_file "core/plugins/backup-json.js" <<'__EOF__'
+          cat > core/plugins/backup-json.js <<'__EOF__'
           /**
            * Plugin backup-json — Export / Import JSON complet isolé par app
            * Signature : # Kele-GN #
@@ -718,7 +690,7 @@ jobs:
           }
           __EOF__
 
-          write_file "template-app/config.json" <<'__EOF__'
+          cat > template-app/config.json <<'__EOF__'
           {
             "slug": "__APP_SLUG__",
             "name": "__APP_NAME__",
@@ -729,18 +701,11 @@ jobs:
             "corePath": "../../core/plugins",
             "swPath": "./sw.js",
             "defaultRoute": "home",
-            "plugins": [
-              "storage",
-              "offline-sw",
-              "toast",
-              "router",
-              "notes",
-              "backup-json"
-            ]
+            "plugins": ["storage", "offline-sw", "toast", "router", "notes", "backup-json"]
           }
           __EOF__
 
-          write_file "template-app/manifest.json" <<'__EOF__'
+          cat > template-app/manifest.json <<'__EOF__'
           {
             "id": "__APP_ID__",
             "name": "__APP_NAME__",
@@ -754,15 +719,13 @@ jobs:
           }
           __EOF__
 
-          write_file "template-app/sw.js" <<'__EOF__'
+          cat > template-app/sw.js <<'__EOF__'
           // Service Worker généré — __APP_SIGNATURE__
           const CACHE_NAME = "kg-__APP_SLUG__-v1";
           const ASSETS = ["./", "./index.html", "./config.json", "./manifest.json"];
 
           self.addEventListener("install", (event) => {
-            event.waitUntil(
-              caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
-            );
+            event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(ASSETS)).catch(() => {}));
             self.skipWaiting();
           });
 
@@ -781,7 +744,7 @@ jobs:
               caches.match(event.request).then((cached) =>
                 cached || fetch(event.request).then((resp) => {
                   const copy = resp.clone();
-                  caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+                  caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {});
                   return resp;
                 }).catch(() => cached)
               )
@@ -789,7 +752,7 @@ jobs:
           });
           __EOF__
 
-          write_file "template-app/index.html" <<'__EOF__'
+          cat > template-app/index.html <<'__EOF__'
           <!doctype html>
           <html lang="fr">
           <head>
@@ -812,26 +775,17 @@ jobs:
               <h1>__APP_NAME__</h1>
               <div class="sig">__APP_ID__ • __APP_SIGNATURE__</div>
             </header>
-
             <nav>
               <button data-kg-nav="home">Accueil</button>
               <button data-kg-nav="notes">Notes</button>
               <button data-kg-nav="info">Système</button>
             </nav>
-
             <section class="card" data-kg-view="home">
               <p>Application générée depuis le Dépôt Universel <code>mon-usine-apps</code>.</p>
               <div id="status">Initialisation…</div>
             </section>
-
-            <section class="card" data-kg-view="notes" hidden>
-              <p>Module Notes prêt.</p>
-            </section>
-
-            <section class="card" data-kg-view="info" hidden>
-              <pre id="diag" style="white-space:pre-wrap;font-size:12px;"></pre>
-            </section>
-
+            <section class="card" data-kg-view="notes" hidden><p>Module Notes prêt.</p></section>
+            <section class="card" data-kg-view="info" hidden><pre id="diag" style="white-space:pre-wrap;font-size:12px;"></pre></section>
             <script type="module">
               import { loadApp } from "../../core/loader.js";
               const app = await loadApp("./config.json");
@@ -850,7 +804,11 @@ jobs:
           </html>
           __EOF__
 
-          write_file "scripts/create-app.mjs" <<'__EOF__'
+      - name: "4/4 - Créer scripts/create-app.mjs et les workflows"
+        run: |
+          set -euo pipefail
+
+          cat > scripts/create-app.mjs <<'__EOF__'
           /**
            * Générateur d'application isolée depuis template-app/
            * Signature : # Kele-GN #
@@ -861,9 +819,7 @@ jobs:
           const args = {};
           for (let i = 2; i < process.argv.length; i++) {
             const a = process.argv[i];
-            if (a.startsWith("--") && i + 1 < process.argv.length) {
-              args[a.slice(2)] = process.argv[++i];
-            }
+            if (a.startsWith("--") && i + 1 < process.argv.length) args[a.slice(2)] = process.argv[++i];
           }
 
           const slug = (args.slug || process.env.APP_SLUG || "").trim().toLowerCase();
@@ -872,7 +828,7 @@ jobs:
           const signature = (args.signature || process.env.APP_SIGNATURE || "# Kele-GN #").trim();
 
           if (!/^[a-z][a-z0-9-]{1,40}$/.test(slug)) {
-            console.error(`Slug invalide: "${slug}" (ex: mon-app-1)`);
+            console.error(`Slug invalide: "${slug}"`);
             process.exit(1);
           }
           if (!name) {
@@ -880,7 +836,7 @@ jobs:
             process.exit(1);
           }
           if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$/.test(appId)) {
-            console.error(`app_id reverse-DNS invalide: "${appId}" (ex: com.kelegn.${slug.replace(/-/g, "")})`);
+            console.error(`app_id reverse-DNS invalide: "${appId}"`);
             process.exit(1);
           }
 
@@ -903,7 +859,6 @@ jobs:
             "__APP_ID__": appId,
             "__APP_SIGNATURE__": signature
           };
-
           const TEXT_EXT = new Set([".html", ".json", ".js", ".mjs", ".css", ".md", ".txt", ".xml", ".svg"]);
 
           function copyRecursive(from, to) {
@@ -917,9 +872,7 @@ jobs:
                 const ext = path.extname(entry.name).toLowerCase();
                 if (TEXT_EXT.has(ext) || entry.name === ".gitkeep") {
                   let content = fs.readFileSync(fromPath, "utf8");
-                  for (const [token, val] of Object.entries(replacements)) {
-                    content = content.replaceAll(token, val);
-                  }
+                  for (const [token, val] of Object.entries(replacements)) content = content.replaceAll(token, val);
                   fs.writeFileSync(toPath, content, { encoding: "utf8" });
                 } else {
                   fs.copyFileSync(fromPath, toPath);
@@ -932,7 +885,7 @@ jobs:
           console.log(`OK: apps/${slug}/ créée pour ${appId} (${signature})`);
           __EOF__
 
-          write_file ".github/workflows/create-app.yml" <<'__EOF__'
+          cat > .github/workflows/create-app.yml <<'__EOF__'
           name: "Créer une App (create-app)"
 
           on:
@@ -963,25 +916,20 @@ jobs:
             create-app:
               runs-on: ubuntu-latest
               steps:
-                - name: Checkout
-                  uses: actions/checkout@v4
-
-                - name: Setup Node.js
-                  uses: actions/setup-node@v4
+                - uses: actions/checkout@v4
+                - uses: actions/setup-node@v4
                   with:
                     node-version: "22"
-
                 - name: Générer apps/<slug>/
                   env:
-                    APP_SLUG: ${{ github.event.inputs.slug }}
-                    APP_NAME: ${{ github.event.inputs.name }}
-                    APP_ID: ${{ github.event.inputs.app_id }}
-                    APP_SIGNATURE: ${{ github.event.inputs.signature }}
+                    APP_SLUG: __O__ github.event.inputs.slug __C__
+                    APP_NAME: __O__ github.event.inputs.name __C__
+                    APP_ID: __O__ github.event.inputs.app_id __C__
+                    APP_SIGNATURE: __O__ github.event.inputs.signature __C__
                   run: node scripts/create-app.mjs
-
                 - name: Commiter uniquement apps/<slug>/
                   env:
-                    APP_SLUG: ${{ github.event.inputs.slug }}
+                    APP_SLUG: __O__ github.event.inputs.slug __C__
                   run: |
                     git config user.name "kg-bot"
                     git config user.email "kg-bot@users.noreply.github.com"
@@ -991,7 +939,7 @@ jobs:
                     git push
           __EOF__
 
-          write_file ".github/workflows/kg-studio-build.yml" <<'__EOF__'
+          cat > .github/workflows/kg-studio-build.yml <<'__EOF__'
           name: "KG-Studio Build (Multi-Stack)"
 
           on:
@@ -1023,12 +971,7 @@ jobs:
                   description: "Stack cible"
                   required: true
                   type: choice
-                  options:
-                    - web-pwa
-                    - capacitor
-                    - kotlin-java
-                    - flutter-dart
-                    - native-ndk
+                  options: [web-pwa, capacitor, kotlin-java, flutter-dart, native-ndk]
                 signature:
                   description: "Signature obligatoire"
                   required: false
@@ -1045,36 +988,27 @@ jobs:
               name: "1. Validation pré-build"
               runs-on: ubuntu-latest
               outputs:
-                app_id: ${{ steps.vars.outputs.app_id }}
-                slug: ${{ steps.vars.outputs.slug }}
-                name: ${{ steps.vars.outputs.name }}
-                version_name: ${{ steps.vars.outputs.version_name }}
-                version_code: ${{ steps.vars.outputs.version_code }}
-                stack: ${{ steps.vars.outputs.stack }}
+                app_id: __O__ steps.vars.outputs.app_id __C__
+                slug: __O__ steps.vars.outputs.slug __C__
+                name: __O__ steps.vars.outputs.name __C__
+                version_name: __O__ steps.vars.outputs.version_name __C__
+                version_code: __O__ steps.vars.outputs.version_code __C__
+                stack: __O__ steps.vars.outputs.stack __C__
               steps:
                 - uses: actions/checkout@v4
                 - id: vars
                   env:
-                    IN_APP_ID: ${{ github.event.inputs.app_id || github.event.client_payload.app_id }}
-                    IN_SLUG: ${{ github.event.inputs.slug || github.event.client_payload.slug }}
-                    IN_NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
-                    IN_VNAME: ${{ github.event.inputs.version_name || github.event.client_payload.version_name || '1.0.0' }}
-                    IN_VCODE: ${{ github.event.inputs.version_code || github.event.client_payload.version_code || '1' }}
-                    IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'web-pwa' }}
+                    IN_APP_ID: __O__ github.event.inputs.app_id || github.event.client_payload.app_id __C__
+                    IN_SLUG: __O__ github.event.inputs.slug || github.event.client_payload.slug __C__
+                    IN_NAME: __O__ github.event.inputs.name || github.event.client_payload.name __C__
+                    IN_VNAME: __O__ github.event.inputs.version_name || github.event.client_payload.version_name || '1.0.0' __C__
+                    IN_VCODE: __O__ github.event.inputs.version_code || github.event.client_payload.version_code || '1' __C__
+                    IN_STACK: __O__ github.event.inputs.stack || github.event.client_payload.stack || 'web-pwa' __C__
                   run: |
                     set -euo pipefail
-                    if ! echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$'; then
-                      echo "ERREUR: app_id invalide ($IN_APP_ID)"
-                      exit 1
-                    fi
-                    if ! echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$'; then
-                      echo "ERREUR: slug invalide ($IN_SLUG)"
-                      exit 1
-                    fi
-                    if [ ! -d "apps/$IN_SLUG" ]; then
-                      echo "ERREUR: apps/$IN_SLUG introuvable. Lancez create-app.yml d'abord."
-                      exit 1
-                    fi
+                    echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$' || { echo "ERREUR: app_id invalide"; exit 1; }
+                    echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$' || { echo "ERREUR: slug invalide"; exit 1; }
+                    [ -d "apps/$IN_SLUG" ] || { echo "ERREUR: apps/$IN_SLUG introuvable"; exit 1; }
                     {
                       echo "app_id=$IN_APP_ID"
                       echo "slug=$IN_SLUG"
@@ -1094,54 +1028,25 @@ jobs:
                 - uses: actions/setup-node@v4
                   with:
                     node-version: "22"
-                - name: Empaqueter bundle Web/PWA isolé
-                  env:
-                    SLUG: ${{ needs.validate.outputs.slug }}
-                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                - env:
+                    SLUG: __O__ needs.validate.outputs.slug __C__
+                    APP_ID: __O__ needs.validate.outputs.app_id __C__
                   run: |
                     set -euo pipefail
-                    mkdir -p "out/core" "out/apps"
-                    cp -r core/. "out/core/"
+                    mkdir -p out/core out/apps
+                    cp -r core/. out/core/
                     cp -r "apps/${SLUG}" "out/apps/${SLUG}"
-                    sha256sum "out/apps/${SLUG}/config.json" > "out/build.sha256"
-                    echo "Build Web/PWA prêt pour ${APP_ID}" > "out/BUILD_INFO.txt"
+                    sha256sum "out/apps/${SLUG}/config.json" > out/build.sha256
+                    echo "Build Web/PWA prêt pour ${APP_ID}" > out/BUILD_INFO.txt
                 - uses: actions/upload-artifact@v4
                   with:
-                    name: web-pwa-${{ needs.validate.outputs.slug }}
+                    name: web-pwa-__O__ needs.validate.outputs.slug __C__
                     path: out/
 
-            build-capacitor:
-              name: "2. Build Capacitor (APK)"
+            build-native:
+              name: "2. Build Stack Native"
               needs: validate
-              if: needs.validate.outputs.stack == 'capacitor'
-              runs-on: ubuntu-latest
-              steps:
-                - uses: actions/checkout@v4
-                - uses: actions/setup-node@v4
-                  with:
-                    node-version: "22"
-                - uses: actions/setup-java@v4
-                  with:
-                    distribution: temurin
-                    java-version: "17"
-                - name: Préparer contexte Capacitor (pipeline prêt)
-                  env:
-                    SLUG: ${{ needs.validate.outputs.slug }}
-                    APP_ID: ${{ needs.validate.outputs.app_id }}
-                  run: |
-                    echo "Stack Capacitor détectée pour ${APP_ID} (apps/${SLUG})."
-                    echo "Ajoutez capacitor.config.json et le projet android/ pour compiler assembleRelease."
-                    mkdir -p out
-                    echo "ready:capacitor:${APP_ID}" > out/BUILD_INFO.txt
-                - uses: actions/upload-artifact@v4
-                  with:
-                    name: capacitor-${{ needs.validate.outputs.slug }}
-                    path: out/
-
-            build-kotlin-java:
-              name: "2. Build Kotlin/Java (Gradle)"
-              needs: validate
-              if: needs.validate.outputs.stack == 'kotlin-java'
+              if: needs.validate.outputs.stack != 'web-pwa'
               runs-on: ubuntu-latest
               steps:
                 - uses: actions/checkout@v4
@@ -1149,67 +1054,29 @@ jobs:
                   with:
                     distribution: temurin
                     java-version: "17"
-                - name: Préparer build Kotlin/Java
-                  env:
-                    SLUG: ${{ needs.validate.outputs.slug }}
-                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                - env:
+                    STACK: __O__ needs.validate.outputs.stack __C__
+                    SLUG: __O__ needs.validate.outputs.slug __C__
+                    APP_ID: __O__ needs.validate.outputs.app_id __C__
                   run: |
                     mkdir -p out
-                    echo "ready:kotlin-java:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
-                    if [ -f "apps/${SLUG}/gradlew" ]; then
+                    echo "ready:${STACK}:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
+                    if [ "$STACK" = "kotlin-java" ] && [ -f "apps/${SLUG}/gradlew" ]; then
                       cd "apps/${SLUG}" && chmod +x gradlew && ./gradlew assembleDebug
                     fi
                 - uses: actions/upload-artifact@v4
                   with:
-                    name: kotlin-java-${{ needs.validate.outputs.slug }}
-                    path: out/
-
-            build-flutter-dart:
-              name: "2. Build Flutter/Dart"
-              needs: validate
-              if: needs.validate.outputs.stack == 'flutter-dart'
-              runs-on: ubuntu-latest
-              steps:
-                - uses: actions/checkout@v4
-                - uses: actions/setup-java@v4
-                  with:
-                    distribution: temurin
-                    java-version: "17"
-                - name: Préparer build Flutter/Dart
-                  env:
-                    SLUG: ${{ needs.validate.outputs.slug }}
-                    APP_ID: ${{ needs.validate.outputs.app_id }}
-                  run: |
-                    mkdir -p out
-                    echo "ready:flutter-dart:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
-                - uses: actions/upload-artifact@v4
-                  with:
-                    name: flutter-dart-${{ needs.validate.outputs.slug }}
-                    path: out/
-
-            build-native-ndk:
-              name: "2. Build Native NDK (C/C++/Rust)"
-              needs: validate
-              if: needs.validate.outputs.stack == 'native-ndk'
-              runs-on: ubuntu-latest
-              steps:
-                - uses: actions/checkout@v4
-                - uses: actions/setup-java@v4
-                  with:
-                    distribution: temurin
-                    java-version: "17"
-                - name: Préparer build NDK multi-ABI
-                  env:
-                    SLUG: ${{ needs.validate.outputs.slug }}
-                    APP_ID: ${{ needs.validate.outputs.app_id }}
-                  run: |
-                    mkdir -p out
-                    echo "ready:native-ndk:${APP_ID} (ABIs: arm64-v8a, armeabi-v7a, x86_64)" > out/BUILD_INFO.txt
-                - uses: actions/upload-artifact@v4
-                  with:
-                    name: native-ndk-${{ needs.validate.outputs.slug }}
+                    name: __O__ needs.validate.outputs.stack __C__-__O__ needs.validate.outputs.slug __C__
                     path: out/
           __EOF__
+
+          node -e '
+            const fs = require("fs");
+            for (const f of [".github/workflows/create-app.yml", ".github/workflows/kg-studio-build.yml"]) {
+              const s = fs.readFileSync(f, "utf8").replaceAll("__O__", "$" + "{{").replaceAll("__C__", "}}");
+              fs.writeFileSync(f, s, "utf8");
+            }
+          '
 
       - name: Valider les fichiers JS/JSON générés
         run: |
