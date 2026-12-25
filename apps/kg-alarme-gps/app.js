@@ -1,11 +1,14 @@
-/* KG Alarme GPS — # Kele-GN # */
+/* KG Alarme GPS (Plugins Natifs Android) — # Kele-GN # */
 const DEFAULT_PIN = "1234";
-const STORE_KEY = "kg_alarms_gps_v1";
+const STORE_KEY = "kg_alarms_gps_v2";
+const ALARM_CHANNEL = "kg-alarm-channel";
+
 let alarms = [];
 let targetZone = null;
 let watchId = null;
 let beepTimer = null;
 let lastMinute = "";
+let lastPos = null;
 
 try { alarms = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); } catch (e) { alarms = []; }
 
@@ -17,12 +20,80 @@ const alarmList = document.getElementById("alarmList");
 const ringBox = document.getElementById("ringBox");
 const ringTitle = document.getElementById("ringTitle");
 
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(alarms)); } catch (e) {} }
+const CapPlugins = (window.Capacitor && window.Capacitor.Plugins) ? window.Capacitor.Plugins : {};
+const LocalNotifications = CapPlugins.LocalNotifications || null;
+const NativeBiometric = CapPlugins.NativeBiometric || null;
+const CapGeo = CapPlugins.Geolocation || null;
+const Haptics = CapPlugins.Haptics || null;
 
-function unlock() {
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(alarms)); } catch (e) {}
+}
+
+async function initNativeNotifications() {
+  if (!LocalNotifications) return;
+  try {
+    await LocalNotifications.requestPermissions();
+    if (LocalNotifications.createChannel) {
+      await LocalNotifications.createChannel({
+        id: ALARM_CHANNEL,
+        name: "Alarmes KG",
+        description: "Notifications et alarmes prioritaires # Kele-GN #",
+        importance: 5,
+        visibility: 1,
+        vibration: true
+      });
+    }
+    if (LocalNotifications.addListener) {
+      LocalNotifications.addListener("localNotificationReceived", (n) => {
+        triggerAlarm((n && n.title) ? n.title : "Alarme !");
+      });
+    }
+  } catch (e) {
+    console.warn("Init notifications :", e && e.message ? e.message : e);
+  }
+}
+
+async function scheduleNativeAlarm(alarm) {
+  if (!LocalNotifications) return;
+  try {
+    const parts = String(alarm.time || "07:00").split(":");
+    const hh = Number(parts[0] || 7);
+    const mm = Number(parts[1] || 0);
+    const now = new Date();
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+    if (at.getTime() <= now.getTime()) at.setDate(at.getDate() + 1);
+
+    const notifId = Math.abs(Number(alarm.id) % 2147483647) || 1;
+    await LocalNotifications.schedule({
+      notifications: [{
+        id: notifId,
+        title: "⏰ " + (alarm.label || "Alarme KG"),
+        body: "Il est " + alarm.time + " — # Kele-GN #",
+        channelId: ALARM_CHANNEL,
+        schedule: { at, allowWhileIdle: true },
+        extra: { alarmId: alarm.id }
+      }]
+    });
+    console.log("Notification native programmée :", at.toLocaleString());
+  } catch (e) {
+    console.warn("Programmation alarme native :", e && e.message ? e.message : e);
+  }
+}
+
+async function cancelNativeAlarm(alarmId) {
+  if (!LocalNotifications) return;
+  try {
+    const notifId = Math.abs(Number(alarmId) % 2147483647) || 1;
+    await LocalNotifications.cancel({ notifications: [{ id: notifId }] });
+  } catch (e) {}
+}
+
+async function unlock() {
   lockScreen.classList.add("hidden");
   appContent.classList.remove("hidden");
   renderAlarms();
+  await initNativeNotifications();
   console.log("Application déverrouillée — # Kele-GN #");
 }
 
@@ -32,12 +103,31 @@ document.getElementById("btnPin").addEventListener("click", () => {
   else lockMsg.textContent = "PIN incorrect (essaie 1234)";
 });
 
-document.getElementById("btnBio").addEventListener("click", () => {
-  if (!window.PublicKeyCredential) {
-    lockMsg.textContent = "Empreinte non disponible ici — utilise le PIN 1234";
-    return;
+document.getElementById("btnBio").addEventListener("click", async () => {
+  if (NativeBiometric) {
+    try {
+      lockMsg.textContent = "Vérification de l'empreinte...";
+      const avail = await NativeBiometric.isAvailable();
+      if (!avail || !avail.isAvailable) {
+        lockMsg.textContent = "Aucune empreinte enregistrée sur ce téléphone — utilise le PIN 1234";
+        return;
+      }
+      await NativeBiometric.verifyIdentity({
+        reason: "Déverrouiller KG Alarme GPS",
+        title: "Empreinte digitale",
+        subtitle: "# Kele-GN #",
+        description: "Pose ton doigt sur le capteur",
+        useFallback: true,
+        maxAttempts: 3
+      });
+      await unlock();
+      return;
+    } catch (e) {
+      lockMsg.textContent = "Empreinte annulée ou refusée — utilise le PIN 1234";
+      return;
+    }
   }
-  lockMsg.textContent = "Capteur prêt — utilise le PIN 1234 pour l'aperçu";
+  lockMsg.textContent = "Mode aperçu (sans capteur natif) — utilise le PIN 1234";
 });
 
 function playBeep() {
@@ -48,9 +138,28 @@ function playBeep() {
     osc.frequency.value = 880;
     osc.connect(ctx.destination);
     osc.start();
-    setTimeout(() => { osc.stop(); ctx.close(); }, 300);
+    setTimeout(() => { osc.stop(); ctx.close(); }, 350);
   } catch (e) {}
-  if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+  if (Haptics && Haptics.vibrate) {
+    Haptics.vibrate({ duration: 400 }).catch(() => {});
+  } else if (navigator.vibrate) {
+    navigator.vibrate([350, 150, 350]);
+  }
+}
+
+async function showInstantNotification(title, body) {
+  if (!LocalNotifications) return;
+  try {
+    await LocalNotifications.schedule({
+      notifications: [{
+        id: Math.floor(Date.now() % 2147483647),
+        title,
+        body,
+        channelId: ALARM_CHANNEL,
+        schedule: { at: new Date(Date.now() + 500), allowWhileIdle: true }
+      }]
+    });
+  } catch (e) {}
 }
 
 function triggerAlarm(label) {
@@ -68,13 +177,15 @@ function stopAlarm() {
 }
 
 document.getElementById("btnStop").addEventListener("click", stopAlarm);
-document.getElementById("btnSnooze").addEventListener("click", () => {
+document.getElementById("btnSnooze").addEventListener("click", async () => {
   stopAlarm();
   const d = new Date(Date.now() + 5 * 60000);
   const hhmm = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  alarms.push({ id: Date.now(), time: hhmm, label: "Rappel +5 min", enabled: true });
+  const item = { id: Date.now(), time: hhmm, label: "Rappel +5 min", enabled: true };
+  alarms.push(item);
   save();
   renderAlarms();
+  await scheduleNativeAlarm(item);
 });
 
 function renderAlarms() {
@@ -86,20 +197,23 @@ function renderAlarms() {
   ).join("") || '<p class="muted">Aucune alarme programmée.</p>';
 }
 
-document.getElementById("btnAddAlarm").addEventListener("click", () => {
+document.getElementById("btnAddAlarm").addEventListener("click", async () => {
   const time = document.getElementById("alarmTime").value;
   const label = document.getElementById("alarmLabel").value.trim() || "Alarme";
   if (!time) return;
-  alarms.push({ id: Date.now(), time, label, enabled: true });
+  const item = { id: Date.now(), time, label, enabled: true };
+  alarms.push(item);
   save();
   renderAlarms();
   document.getElementById("alarmLabel").value = "";
+  await scheduleNativeAlarm(item);
   console.log("Alarme ajoutée :", time, label);
 });
 
-alarmList.addEventListener("click", (e) => {
+alarmList.addEventListener("click", async (e) => {
   const id = e.target.dataset && e.target.dataset.del;
   if (!id) return;
+  await cancelNativeAlarm(id);
   alarms = alarms.filter(a => String(a.id) !== String(id));
   save();
   renderAlarms();
@@ -110,36 +224,54 @@ function haversine(lat1, lon1, lat2, lon2) {
   const toRad = x => x * Math.PI / 180;
   const dLat = toRad(lat2 - lat1);
   const dLon = toRad(lon2 - lon1);
-  const a = Math.sin(dLat/2)**2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon/2)**2;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-let lastPos = null;
-document.getElementById("btnGpsStart").addEventListener("click", () => {
+function onGpsUpdate(lat, lng) {
+  lastPos = { lat, lng };
   const statusEl = document.getElementById("gpsStatus");
+  statusEl.textContent = "Position : " + lat.toFixed(5) + ", " + lng.toFixed(5);
+  const map = document.getElementById("gpsMap");
+  map.href = "https://www.openstreetmap.org/?mlat=" + lat + "&mlon=" + lng + "#map=16/" + lat + "/" + lng;
+  map.classList.remove("hidden");
+  if (targetZone) {
+    const d = Math.round(haversine(lat, lng, targetZone.lat, targetZone.lng));
+    document.getElementById("gpsDist").textContent = "Distance de la zone : " + d + " m";
+    if (d <= Number(document.getElementById("gpsRadius").value || 200)) {
+      triggerAlarm("Zone GPS atteinte !");
+      showInstantNotification("📍 Zone GPS atteinte !", "Distance : " + d + " m — # Kele-GN #");
+      targetZone = null;
+    }
+  }
+}
+
+document.getElementById("btnGpsStart").addEventListener("click", async () => {
+  const statusEl = document.getElementById("gpsStatus");
+  statusEl.textContent = "Recherche GPS...";
+  if (CapGeo && CapGeo.requestPermissions && CapGeo.watchPosition) {
+    try {
+      await CapGeo.requestPermissions();
+      if (watchId !== null && CapGeo.clearWatch) await CapGeo.clearWatch({ id: watchId });
+      watchId = await CapGeo.watchPosition({ enableHighAccuracy: true }, (pos, err) => {
+        if (err) { statusEl.textContent = "Erreur GPS : " + err.message; return; }
+        if (pos && pos.coords) onGpsUpdate(pos.coords.latitude, pos.coords.longitude);
+      });
+      return;
+    } catch (e) {
+      statusEl.textContent = "Erreur GPS natif : " + (e.message || e);
+    }
+  }
   if (!navigator.geolocation) {
     statusEl.textContent = "GPS non supporté";
     return;
   }
-  statusEl.textContent = "Recherche GPS...";
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
-  watchId = navigator.geolocation.watchPosition((pos) => {
-    lastPos = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-    statusEl.textContent = "Position : " + lastPos.lat.toFixed(5) + ", " + lastPos.lng.toFixed(5);
-    const map = document.getElementById("gpsMap");
-    map.href = "https://www.openstreetmap.org/?mlat=" + lastPos.lat + "&mlon=" + lastPos.lng + "#map=16/" + lastPos.lat + "/" + lastPos.lng;
-    map.classList.remove("hidden");
-    if (targetZone) {
-      const d = Math.round(haversine(lastPos.lat, lastPos.lng, targetZone.lat, targetZone.lng));
-      document.getElementById("gpsDist").textContent = "Distance de la zone : " + d + " m";
-      if (d <= Number(document.getElementById("gpsRadius").value || 200)) {
-        triggerAlarm("Zone GPS atteinte !");
-        targetZone = null;
-      }
-    }
-  }, (err) => {
-    statusEl.textContent = "Erreur GPS : " + err.message;
-  }, { enableHighAccuracy: true });
+  watchId = navigator.geolocation.watchPosition(
+    (pos) => onGpsUpdate(pos.coords.latitude, pos.coords.longitude),
+    (err) => { statusEl.textContent = "Erreur GPS : " + err.message; },
+    { enableHighAccuracy: true }
+  );
 });
 
 document.getElementById("btnGpsZone").addEventListener("click", () => {
@@ -163,4 +295,4 @@ setInterval(() => {
   }
 }, 1000);
 
-console.log("KG Alarme GPS prêt — # Kele-GN #");
+console.log("KG Alarme GPS (Natifs) prêt — # Kele-GN #");
