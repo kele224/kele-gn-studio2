@@ -1,0 +1,22 @@
+{
+  "name": "KG-Coran",
+  "short_name": "KG-Coran",
+  "description": "Application communautaire complète du Saint Coran : 114 sourates, récitations Tajwid, mémorisation 20 min/page, jeux, dictionnaire coranique, prières, Qibla, Azkar, alarme chapelet et sécurité. # Kele-GN #",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#051912",
+  "theme_color": "#0b3b2c",
+  "orientation": "portrait",
+  "lang": "fr",
+  "author": "# Kele-GN #",
+  "id": "com.kelegn.kgcoran",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

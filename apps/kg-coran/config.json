@@ -1,0 +1,22 @@
+{
+  "appId": "com.kelegn.kgcoran",
+  "slug": "kg-coran",
+  "name": "KG-Coran",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "stack": "capacitor",
+  "permissions": [
+    "INTERNET",
+    "ACCESS_NETWORK_STATE",
+    "VIBRATE",
+    "ACCESS_COARSE_LOCATION",
+    "ACCESS_FINE_LOCATION",
+    "USE_BIOMETRIC",
+    "POST_NOTIFICATIONS",
+    "WAKE_LOCK",
+    "CAMERA",
+    "RECORD_AUDIO"
+  ],
+  "corePath": "../../core/plugins",
+  "signature": "# Kele-GN #"
+}
