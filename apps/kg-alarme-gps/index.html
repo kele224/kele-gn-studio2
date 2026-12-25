@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <meta name="author" content="# Kele-GN #">
+  <title>KG Alarme GPS — # Kele-GN #</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <h1>⏰ KG Alarme GPS</h1>
+      <p id="clock">--:--:--</p>
+    </div>
+    <span class="sig"># Kele-GN #</span>
+  </header>
+
+  <main class="container">
+    <section id="lockScreen" class="card">
+      <h2>🔒 Verrouillage</h2>
+      <p class="muted">Déverrouille avec ton empreinte ou ton code PIN.</p>
+      <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="PIN (défaut : 1234)">
+      <div class="row">
+        <button id="btnBio" type="button" class="btn-gold">👆 Empreinte</button>
+        <button id="btnPin" type="button">Déverrouiller</button>
+      </div>
+      <p id="lockMsg" class="msg"></p>
+    </section>
+
+    <section id="appContent" class="hidden">
+      <div class="card">
+        <h2>➕ Nouvelle alarme</h2>
+        <div class="row">
+          <input id="alarmTime" type="time" value="07:00">
+          <input id="alarmLabel" type="text" placeholder="Ex. Prière / Travail">
+        </div>
+        <button id="btnAddAlarm" type="button">Ajouter l'alarme</button>
+        <div id="alarmList" class="list"></div>
+      </div>
+
+      <div class="card">
+        <h2>📍 Alarme GPS (Zone)</h2>
+        <p id="gpsStatus" class="muted">GPS non activé</p>
+        <div class="row">
+          <button id="btnGpsStart" type="button">Localiser</button>
+          <button id="btnGpsZone" type="button" class="btn-gold">Fixer la zone</button>
+        </div>
+        <input id="gpsRadius" type="number" min="50" max="5000" value="200" placeholder="Rayon (mètres)">
+        <p id="gpsDist" class="msg"></p>
+        <a id="gpsMap" class="hidden" target="_blank" rel="noopener noreferrer">Ouvrir sur la carte ↗</a>
+      </div>
+    </section>
+
+    <div id="ringBox" class="ring hidden">
+      <h2 id="ringTitle">🔔 ALARME !</h2>
+      <div class="row">
+        <button id="btnSnooze" type="button" class="btn-gold">+5 min</button>
+        <button id="btnStop" type="button" class="btn-red">Arrêter</button>
+      </div>
+    </div>
+  </main>
+
+  <footer>Kele-GN Studio — <strong># Kele-GN #</strong></footer>
+  <script src="app.js"></script>
+</body>
+</html>

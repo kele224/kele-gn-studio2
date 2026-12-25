@@ -1,0 +1,19 @@
+{
+  "appId": "com.kelegn.alarmegps",
+  "slug": "kg-alarme-gps",
+  "name": "KG Alarme GPS",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "stack": "capacitor",
+  "permissions": [
+    "INTERNET",
+    "ACCESS_NETWORK_STATE",
+    "VIBRATE",
+    "ACCESS_COARSE_LOCATION",
+    "ACCESS_FINE_LOCATION",
+    "USE_BIOMETRIC",
+    "POST_NOTIFICATIONS"
+  ],
+  "corePath": "../../core/plugins",
+  "signature": "# Kele-GN #"
+}
