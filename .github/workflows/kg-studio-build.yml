@@ -52,6 +52,7 @@ jobs:
       version_name: ${{ steps.vars.outputs.version_name }}
       version_code: ${{ steps.vars.outputs.version_code }}
       stack: ${{ steps.vars.outputs.stack }}
+      signature: ${{ steps.vars.outputs.signature }}
     steps:
       - uses: actions/checkout@v4
       - id: vars
@@ -61,11 +62,13 @@ jobs:
           IN_NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
           IN_VNAME: ${{ github.event.inputs.version_name || github.event.client_payload.version_name || '1.0.0' }}
           IN_VCODE: ${{ github.event.inputs.version_code || github.event.client_payload.version_code || '1' }}
-          IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'web-pwa' }}
+          IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'capacitor' }}
+          IN_SIG: ${{ github.event.inputs.signature || github.event.client_payload.signature || '# Kele-GN #' }}
         run: |
           set -euo pipefail
-          echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$' || { echo "ERREUR: app_id invalide"; exit 1; }
-          echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$' || { echo "ERREUR: slug invalide"; exit 1; }
+          echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$' || { echo "ERREUR: app_id invalide ($IN_APP_ID)"; exit 1; }
+          echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$' || { echo "ERREUR: slug invalide ($IN_SLUG)"; exit 1; }
+          echo "$IN_VCODE" | grep -Eq '^[0-9]+$' || { echo "ERREUR: version_code invalide ($IN_VCODE)"; exit 1; }
           [ -d "apps/$IN_SLUG" ] || { echo "ERREUR: apps/$IN_SLUG introuvable"; exit 1; }
           {
             echo "app_id=$IN_APP_ID"
@@ -74,6 +77,7 @@ jobs:
             echo "version_name=$IN_VNAME"
             echo "version_code=$IN_VCODE"
             echo "stack=$IN_STACK"
+            echo "signature=$IN_SIG"
           } >> "$GITHUB_OUTPUT"
 
   build-web-pwa:
@@ -86,7 +90,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - env:
+      - name: Empaqueter bundle Web/PWA
+        env:
           SLUG: ${{ needs.validate.outputs.slug }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
         run: |
@@ -101,10 +106,140 @@ jobs:
           name: web-pwa-${{ needs.validate.outputs.slug }}
           path: out/
 
-  build-native:
-    name: "2. Build Stack Native"
+  build-capacitor:
+    name: "2. Compiler APK Android (Capacitor)"
     needs: validate
-    if: needs.validate.outputs.stack != 'web-pwa'
+    if: needs.validate.outputs.stack == 'capacitor'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+
+      - name: Préparer le projet Capacitor et les permissions
+        env:
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          APP_NAME: ${{ needs.validate.outputs.name }}
+          SLUG: ${{ needs.validate.outputs.slug }}
+          VERSION_NAME: ${{ needs.validate.outputs.version_name }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          SIGNATURE: ${{ needs.validate.outputs.signature }}
+        run: |
+          set -euo pipefail
+          rm -rf cap-build out
+          mkdir -p cap-build/www/core out
+
+          cp -r "apps/${SLUG}/." cap-build/www/
+          cp -r core/. cap-build/www/core/
+
+          # Adapter les chemins relatifs si l'app importe ../../core/
+          if [ -f cap-build/www/index.html ]; then
+            node -e '
+              const fs = require("fs");
+              let h = fs.readFileSync("cap-build/www/index.html", "utf8");
+              h = h.replaceAll("../../core/", "./core/");
+              fs.writeFileSync("cap-build/www/index.html", h, "utf8");
+            '
+          fi
+          if [ -f cap-build/www/config.json ]; then
+            node -e '
+              const fs = require("fs");
+              const p = "cap-build/www/config.json";
+              const cfg = JSON.parse(fs.readFileSync(p, "utf8"));
+              cfg.corePath = "./core/plugins";
+              fs.writeFileSync(p, JSON.stringify(cfg, null, 2), "utf8");
+            '
+          fi
+
+          cd cap-build
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+          node -e '
+            const fs = require("fs");
+            const cfg = {
+              appId: process.env.APP_ID,
+              appName: process.env.APP_NAME,
+              webDir: "www",
+              bundledWebRuntime: false
+            };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2), "utf8");
+          '
+
+          npx cap add android
+
+          # Mettre à jour versionCode et versionName dans android/app/build.gradle
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/build.gradle";
+            let g = fs.readFileSync(p, "utf8");
+            g = g.replace(/versionCode\s+\d+/, "versionCode " + process.env.VERSION_CODE);
+            g = g.replace(/versionName\s+"[^"]*"/, "versionName \"" + process.env.VERSION_NAME + "\"");
+            fs.writeFileSync(p, g, "utf8");
+          '
+
+          # Injecter les permissions Android (GPS, notifications, empreinte, etc.)
+          node -e '
+            const fs = require("fs");
+            const mPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(mPath, "utf8");
+            const perms = new Set(["INTERNET", "ACCESS_NETWORK_STATE", "VIBRATE", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "USE_BIOMETRIC", "POST_NOTIFICATIONS"]);
+            if (fs.existsSync("www/config.json")) {
+              try {
+                const cfg = JSON.parse(fs.readFileSync("www/config.json", "utf8"));
+                if (Array.isArray(cfg.permissions)) cfg.permissions.forEach((x) => perms.add(String(x).replace(/^android\.permission\./, "")));
+              } catch {}
+            }
+            const lines = Array.from(perms)
+              .filter((p) => /^[A-Z0-9_]+$/.test(p) && !xml.includes(`android.permission.${p}`))
+              .map((p) => `    <uses-permission android:name="android.permission.${p}" />`);
+            if (lines.length) {
+              xml = xml.replace("<application", lines.join("\n") + "\n\n    <application");
+              fs.writeFileSync(mPath, xml, "utf8");
+            }
+          '
+
+          npx cap sync android
+
+      - name: Compiler l'APK Android (Gradle)
+        env:
+          SLUG: ${{ needs.validate.outputs.slug }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          VERSION_NAME: ${{ needs.validate.outputs.version_name }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          SIGNATURE: ${{ needs.validate.outputs.signature }}
+        run: |
+          set -euo pipefail
+          cd cap-build/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cd ../..
+          APK_SRC="cap-build/android/app/build/outputs/apk/debug/app-debug.apk"
+          [ -f "$APK_SRC" ] || { echo "ERREUR: APK introuvable ($APK_SRC)"; exit 1; }
+          cp "$APK_SRC" "out/${SLUG}-debug.apk"
+          sha256sum "out/${SLUG}-debug.apk" > out/build.sha256
+          {
+            echo "app_id=${APP_ID}"
+            echo "slug=${SLUG}"
+            echo "version=${VERSION_NAME} (${VERSION_CODE})"
+            echo "signature=${SIGNATURE}"
+          } > out/BUILD_INFO.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk-${{ needs.validate.outputs.slug }}
+          path: out/
+
+  build-other-native:
+    name: "2. Build Stack Native (Kotlin/Flutter/NDK)"
+    needs: validate
+    if: needs.validate.outputs.stack != 'web-pwa' && needs.validate.outputs.stack != 'capacitor'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -117,10 +252,12 @@ jobs:
           SLUG: ${{ needs.validate.outputs.slug }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
         run: |
+          set -euo pipefail
           mkdir -p out
           echo "ready:${STACK}:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
           if [ "$STACK" = "kotlin-java" ] && [ -f "apps/${SLUG}/gradlew" ]; then
-            cd "apps/${SLUG}" && chmod +x gradlew && ./gradlew assembleDebug
+            cd "apps/${SLUG}" && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+            find . -name "*.apk" -exec cp {} ../../out/ \;
           fi
       - uses: actions/upload-artifact@v4
         with:
