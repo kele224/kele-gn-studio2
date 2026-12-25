@@ -1,0 +1,1236 @@
+name: "Bootstrap Dépôt Universel (Kele-GN)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_overwrite:
+        description: "Écraser les fichiers existants (true/false)"
+        required: false
+        default: "false"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap:
+    name: "Créer la structure mon-usine-apps"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout du dépôt
+        uses: actions/checkout@v4
+
+      - name: Générer l'arborescence, le cœur, les plugins et les workflows
+        env:
+          FORCE_OVERWRITE: ${{ github.event.inputs.force_overwrite }}
+        run: |
+          set -euo pipefail
+
+          write_file() {
+            local target="$1"
+            if [ -f "$target" ] && [ "${FORCE_OVERWRITE:-false}" != "true" ]; then
+              echo "SKIP (existe déjà): $target"
+              cat > /dev/null
+              return 0
+            fi
+            mkdir -p "$(dirname "$target")"
+            cat > "$target"
+            echo "OK: $target"
+          }
+
+          mkdir -p core/plugins template-app/assets apps scripts .github/workflows
+
+          write_file ".gitignore" <<'__EOF__'
+          # Kele-GN # — Fichiers ignorés
+          node_modules/
+          dist/
+          build/
+          *.apk
+          *.aab
+          *.jks
+          *.keystore
+          *.p12
+          .env
+          .env.*
+          .DS_Store
+          *.log
+          __EOF__
+
+          write_file "apps/.gitkeep" <<'__EOF__'
+          # Les applications générées sont créées dans apps/<slug>/
+          __EOF__
+
+          write_file "template-app/assets/.gitkeep" <<'__EOF__'
+          # Placez ici icon.png (1024x1024), splash.png et autres ressources
+          __EOF__
+
+          write_file "README.md" <<'__EOF__'
+          # mon-usine-apps — Dépôt Universel
+
+          Signature : `# Kele-GN #`
+
+          Dépôt modulaire (Template Repository + Plugins) destiné à générer et compiler des applications Web/PWA et Android (WebView, Capacitor, Kotlin/Java, Flutter/Dart, NDK) **sans jamais modifier `core/`**.
+
+          > **Note** : KG-Studio est un outil externe et ne réside **pas** dans ce dépôt. Il déclenche les workflows via l'API GitHub (`workflow_dispatch` / `repository_dispatch`).
+
+          ## Arborescence
+
+          - `core/loader.js` : chargeur dynamique piloté par `config.json`
+          - `core/plugins/` : 11 plugins résilients et isolés par `slug`/`app_id`
+          - `template-app/` : gabarit standard (`__APP_SLUG__`, `__APP_NAME__`, `__APP_ID__`, `__APP_SIGNATURE__`)
+          - `apps/<slug>/` : applications générées et isolées
+          - `scripts/create-app.mjs` : script d'initialisation sécurisé (UTF-8, anti-écrasement)
+          - `.github/workflows/create-app.yml` : création d'une app depuis Actions ou API
+          - `.github/workflows/kg-studio-build.yml` : pipeline multi-stacks (Web/PWA, Capacitor, Kotlin/Java, Flutter/Dart, NDK)
+
+          ## Utilisation rapide
+
+          1. **Créer une app** : Actions → *Créer une App (create-app)* → Run workflow.
+          2. **Compiler une app** : Actions → *KG-Studio Build (Multi-Stack)* → choisir `stack`, `app_id`, `slug`, etc.
+          3. **Secrets Android** (optionnel pour release signée) : `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`.
+          __EOF__
+
+          write_file "core/loader.js" <<'__EOF__'
+          /**
+           * Dépôt Universel — Chargeur dynamique de plugins
+           * Signature : # Kele-GN #
+           * Contrat : chaque plugin exporte init(config, loadedPlugins)
+           */
+          export async function loadApp(configUrl = "./config.json") {
+            let config = {};
+            try {
+              const res = await fetch(configUrl, { cache: "no-store" });
+              if (!res.ok) throw new Error(`HTTP ${res.status} sur ${configUrl}`);
+              config = await res.json();
+            } catch (err) {
+              console.error("[core/loader] Impossible de charger config.json :", err);
+              return { config, plugins: {}, errors: [{ plugin: "config", error: String(err) }] };
+            }
+
+            const pluginNames = Array.isArray(config.plugins) ? config.plugins : [];
+            const plugins = {};
+            const errors = [];
+            const basePath = config.corePath || "../../core/plugins";
+
+            for (const rawName of pluginNames) {
+              const name = String(rawName).trim().replace(/\.js$/, "");
+              if (!/^[a-z0-9-]+$/i.test(name)) {
+                errors.push({ plugin: rawName, error: "Nom de plugin invalide" });
+                continue;
+              }
+              try {
+                const mod = await import(`${basePath}/${name}.js`);
+                if (typeof mod.init !== "function") {
+                  throw new Error(`Le plugin "${name}" n'exporte pas init(config, loadedPlugins)`);
+                }
+                const instance = await mod.init(config, plugins);
+                plugins[name] = instance ?? { ready: true };
+              } catch (err) {
+                console.warn(`[core/loader] Plugin "${name}" désactivé (résilience) :`, err);
+                errors.push({ plugin: name, error: String(err) });
+              }
+            }
+
+            if (typeof window !== "undefined") {
+              window.__KG_APP__ = {
+                signature: config.signature || "# Kele-GN #",
+                config,
+                plugins,
+                errors
+              };
+            }
+
+            return { config, plugins, errors };
+          }
+          __EOF__
+
+          write_file "core/plugins/storage.js" <<'__EOF__'
+          /**
+           * Plugin storage — Stockage local isolé par app_id/slug avec repli mémoire
+           * Signature : # Kele-GN #
+           */
+          export function init(config) {
+            const ns = `kg:${config.app_id || config.slug || "default"}:`;
+            const memoryFallback = new Map();
+            let hasLocalStorage = false;
+
+            try {
+              const probe = `${ns}__probe__`;
+              window.localStorage.setItem(probe, "1");
+              window.localStorage.removeItem(probe);
+              hasLocalStorage = true;
+            } catch {
+              hasLocalStorage = false;
+            }
+
+            const keyOf = (k) => `${ns}${k}`;
+
+            return {
+              namespace: ns,
+              persistent: hasLocalStorage,
+              get(key, fallback = null) {
+                const k = keyOf(key);
+                try {
+                  const raw = hasLocalStorage ? window.localStorage.getItem(k) : memoryFallback.get(k);
+                  return raw === undefined || raw === null ? fallback : JSON.parse(raw);
+                } catch {
+                  return fallback;
+                }
+              },
+              set(key, value) {
+                const k = keyOf(key);
+                const raw = JSON.stringify(value);
+                try {
+                  if (hasLocalStorage) {
+                    window.localStorage.setItem(k, raw);
+                  } else {
+                    memoryFallback.set(k, raw);
+                  }
+                  return true;
+                } catch {
+                  memoryFallback.set(k, raw);
+                  return false;
+                }
+              },
+              remove(key) {
+                const k = keyOf(key);
+                try {
+                  if (hasLocalStorage) window.localStorage.removeItem(k);
+                } catch { /* ignore */ }
+                memoryFallback.delete(k);
+              },
+              keys() {
+                const out = new Set();
+                if (hasLocalStorage) {
+                  try {
+                    for (let i = 0; i < window.localStorage.length; i++) {
+                      const k = window.localStorage.key(i);
+                      if (k && k.startsWith(ns)) out.add(k.slice(ns.length));
+                    }
+                  } catch { /* ignore */ }
+                }
+                for (const k of memoryFallback.keys()) {
+                  if (k.startsWith(ns)) out.add(k.slice(ns.length));
+                }
+                return Array.from(out);
+              },
+              exportAll() {
+                const data = {};
+                for (const k of this.keys()) data[k] = this.get(k);
+                return data;
+              },
+              importAll(data = {}) {
+                for (const [k, v] of Object.entries(data)) this.set(k, v);
+              }
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/offline-sw.js" <<'__EOF__'
+          /**
+           * Plugin offline-sw — Enregistrement résilient du Service Worker
+           * Signature : # Kele-GN #
+           */
+          export async function init(config) {
+            const swUrl = config.swPath || "./sw.js";
+            if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+              return { supported: false, registered: false };
+            }
+            try {
+              const registration = await navigator.serviceWorker.register(swUrl, {
+                scope: config.swScope || "./"
+              });
+              return {
+                supported: true,
+                registered: true,
+                scope: registration.scope,
+                update: () => registration.update().catch(() => null)
+              };
+            } catch (err) {
+              console.warn("[offline-sw] Enregistrement impossible :", err);
+              return { supported: true, registered: false, error: String(err) };
+            }
+          }
+          __EOF__
+
+          write_file "core/plugins/toast.js" <<'__EOF__'
+          /**
+           * Plugin toast — Notifications visuelles légères
+           * Signature : # Kele-GN #
+           */
+          export function init() {
+            const ensureBox = () => {
+              let box = document.getElementById("kg-toast-box");
+              if (!box && document.body) {
+                box = document.createElement("div");
+                box.id = "kg-toast-box";
+                Object.assign(box.style, {
+                  position: "fixed",
+                  bottom: "18px",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  zIndex: "9999",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px",
+                  pointerEvents: "none",
+                  maxWidth: "92vw"
+                });
+                document.body.appendChild(box);
+              }
+              return box;
+            };
+
+            function show(message, { type = "info", duration = 2600 } = {}) {
+              if (typeof document === "undefined") return;
+              const box = ensureBox();
+              if (!box) return;
+              const el = document.createElement("div");
+              const bg = type === "error" ? "#b91c1c" : type === "success" ? "#047857" : "#111827";
+              el.textContent = String(message);
+              Object.assign(el.style, {
+                background: bg,
+                color: "#fff",
+                padding: "10px 16px",
+                borderRadius: "10px",
+                fontSize: "14px",
+                boxShadow: "0 6px 20px rgba(0,0,0,0.28)",
+                opacity: "0",
+                transition: "opacity 0.2s ease"
+              });
+              box.appendChild(el);
+              requestAnimationFrame(() => { el.style.opacity = "1"; });
+              setTimeout(() => {
+                el.style.opacity = "0";
+                setTimeout(() => el.remove(), 220);
+              }, duration);
+            }
+
+            return { show };
+          }
+          __EOF__
+
+          write_file "core/plugins/router.js" <<'__EOF__'
+          /**
+           * Plugin router — Navigation multi-vues légère via hash
+           * Signature : # Kele-GN #
+           */
+          export function init(config) {
+            const routes = new Map();
+            let current = config.defaultRoute || "home";
+
+            const activate = (name) => {
+              current = name;
+              document.querySelectorAll("[data-kg-view]").forEach((el) => {
+                el.hidden = el.getAttribute("data-kg-view") !== name;
+              });
+              document.querySelectorAll("[data-kg-nav]").forEach((btn) => {
+                btn.classList.toggle("active", btn.getAttribute("data-kg-nav") === name);
+              });
+              const handler = routes.get(name);
+              if (typeof handler === "function") handler(name);
+            };
+
+            const go = (name) => {
+              if (typeof location !== "undefined") location.hash = `#/${name}`;
+              activate(name);
+            };
+
+            if (typeof window !== "undefined") {
+              window.addEventListener("hashchange", () => {
+                const target = location.hash.replace(/^#\/?/, "").trim();
+                if (target) activate(target);
+              });
+              document.addEventListener("click", (e) => {
+                const btn = e.target?.closest?.("[data-kg-nav]");
+                if (btn) {
+                  e.preventDefault();
+                  go(btn.getAttribute("data-kg-nav"));
+                }
+              });
+              const initial = location.hash.replace(/^#\/?/, "").trim() || current;
+              setTimeout(() => activate(initial), 0);
+            }
+
+            return {
+              register: (name, fn) => routes.set(name, fn),
+              go,
+              current: () => current
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/audio-player.js" <<'__EOF__'
+          /**
+           * Plugin audio-player — Lecteur audio persistant + MediaSession résilient
+           * Signature : # Kele-GN #
+           */
+          export function init(config) {
+            const audio = typeof Audio !== "undefined" ? new Audio() : null;
+            if (audio) audio.preload = "metadata";
+
+            const setMeta = ({ title = "", artist = "", album = config.name || "" } = {}) => {
+              try {
+                if (typeof navigator !== "undefined" && "mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
+                  navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album });
+                }
+              } catch { /* API absente ou bloquée */ }
+            };
+
+            return {
+              available: Boolean(audio),
+              play(src, meta) {
+                if (!audio) return Promise.resolve(false);
+                if (src && audio.src !== src) audio.src = src;
+                if (meta) setMeta(meta);
+                return audio.play().then(() => true).catch(() => false);
+              },
+              pause() {
+                if (audio) audio.pause();
+              },
+              seek(seconds) {
+                if (audio && Number.isFinite(seconds)) audio.currentTime = seconds;
+              },
+              setVolume(v) {
+                if (audio) audio.volume = Math.min(1, Math.max(0, Number(v)));
+              },
+              getState: () => ({
+                paused: audio ? audio.paused : true,
+                currentTime: audio ? audio.currentTime : 0,
+                duration: audio ? audio.duration || 0 : 0,
+                src: audio ? audio.src : ""
+              })
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/dict-loader.js" <<'__EOF__'
+          /**
+           * Plugin dict-loader — Indexation, normalisation arabe & pagination
+           * Signature : # Kele-GN #
+           */
+          export function normalizeArabic(text = "") {
+            return String(text)
+              .replace(/[\u064B-\u065F\u0670\u0640]/g, "") // diacritiques & tatweel
+              .replace(/[\u0622\u0623\u0625\u0671]/g, "\u0627") // alef variants
+              .replace(/\u0629/g, "\u0647") // ta marbuta -> ha
+              .replace(/\u0649/g, "\u064A") // alef maqsura -> ya
+              .trim()
+              .toLowerCase();
+          }
+
+          export function init() {
+            let entries = [];
+
+            return {
+              normalizeArabic,
+              loadArray(list = []) {
+                entries = list.map((item, idx) => ({
+                  ...item,
+                  __idx: idx,
+                  __norm: normalizeArabic(
+                    `${item.term || ""} ${item.arabic || ""} ${item.root || ""} ${item.translation || ""}`
+                  )
+                }));
+                return entries.length;
+              },
+              async loadJson(url) {
+                const res = await fetch(url);
+                if (!res.ok) throw new Error(`HTTP ${res.status} sur ${url}`);
+                const data = await res.json();
+                return this.loadArray(Array.isArray(data) ? data : []);
+              },
+              search(query = "", { page = 1, pageSize = 20 } = {}) {
+                const q = normalizeArabic(query);
+                const filtered = q ? entries.filter((e) => e.__norm.includes(q)) : entries;
+                const total = filtered.length;
+                const start = Math.max(0, (page - 1) * pageSize);
+                return {
+                  total,
+                  page,
+                  pageSize,
+                  pages: Math.max(1, Math.ceil(total / pageSize)),
+                  items: filtered.slice(start, start + pageSize)
+                };
+              }
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/alarms.js" <<'__EOF__'
+          /**
+           * Plugin alarms — Alarmes, compte à rebours & bip Web Audio de repli
+           * Signature : # Kele-GN #
+           */
+          export function init(config, loadedPlugins = {}) {
+            const storage = loadedPlugins.storage;
+            const toast = loadedPlugins.toast;
+            const timers = new Map();
+
+            const beep = () => {
+              try {
+                const Ctx = window.AudioContext || window.webkitAudioContext;
+                if (!Ctx) return;
+                const ctx = new Ctx();
+                const osc = ctx.createOscillator();
+                osc.type = "sine";
+                osc.frequency.value = 880;
+                osc.connect(ctx.destination);
+                osc.start();
+                setTimeout(() => { osc.stop(); ctx.close().catch(() => {}); }, 350);
+              } catch { /* audio bloqué */ }
+            };
+
+            const list = () => (storage ? storage.get("alarms", []) : []);
+
+            const startCountdown = (label, seconds, onDone) => {
+              const id = `cd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+              const ms = Math.max(1, Number(seconds)) * 1000;
+              const handle = setTimeout(() => {
+                timers.delete(id);
+                beep();
+                if (toast) toast.show(`Alarme : ${label}`, { type: "info", duration: 4000 });
+                if (typeof onDone === "function") onDone(label);
+              }, ms);
+              timers.set(id, handle);
+              return id;
+            };
+
+            const cancel = (id) => {
+              const handle = timers.get(id);
+              if (handle) {
+                clearTimeout(handle);
+                timers.delete(id);
+                return true;
+              }
+              return false;
+            };
+
+            const add = (label, timeHHMM) => {
+              const items = list();
+              const item = { id: `alm-${Date.now()}`, label, time: timeHHMM, enabled: true };
+              items.push(item);
+              if (storage) storage.set("alarms", items);
+              return item;
+            };
+
+            return { list, add, startCountdown, cancel, beep };
+          }
+          __EOF__
+
+          write_file "core/plugins/prayer-qibla.js" <<'__EOF__'
+          /**
+           * Plugin prayer-qibla — Azimut Qibla & heures indicatives de prière
+           * Signature : # Kele-GN #
+           */
+          const KAABA_LAT = 21.4225;
+          const KAABA_LNG = 39.8262;
+          const toRad = (d) => (d * Math.PI) / 180;
+          const toDeg = (r) => (r * 180) / Math.PI;
+
+          export function computeQiblaBearing(lat, lng) {
+            const phi1 = toRad(lat);
+            const phi2 = toRad(KAABA_LAT);
+            const dLng = toRad(KAABA_LNG - lng);
+            const y = Math.sin(dLng);
+            const x = Math.cos(phi1) * Math.tan(phi2) - Math.sin(phi1) * Math.cos(dLng);
+            return (toDeg(Math.atan2(y, x)) + 360) % 360;
+          }
+
+          export function init() {
+            const getPosition = () =>
+              new Promise((resolve, reject) => {
+                if (typeof navigator === "undefined" || !navigator.geolocation) {
+                  reject(new Error("Géolocalisation non disponible"));
+                  return;
+                }
+                navigator.geolocation.getCurrentPosition(
+                  (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+                  (err) => reject(err),
+                  { enableHighAccuracy: false, timeout: 8000 }
+                );
+              });
+
+            const estimateTimes = (date = new Date(), tzOffsetHours = -date.getTimezoneOffset() / 60) => {
+              const fmt = (h) => {
+                const hh = Math.floor((h + 24) % 24);
+                const mm = Math.round(((h + 24) % 1) * 60) % 60;
+                return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+              };
+              const noon = 12 + (tzOffsetHours === 0 ? 0.5 : 0);
+              return {
+                note: "Valeurs indicatives hors-ligne",
+                Fajr: fmt(noon - 6.7),
+                Dhuhr: fmt(noon),
+                Asr: fmt(noon + 3.4),
+                Maghrib: fmt(noon + 6.1),
+                Isha: fmt(noon + 7.4)
+              };
+            };
+
+            return {
+              computeQiblaBearing,
+              getPosition,
+              estimateTimes
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/security-pin.js" <<'__EOF__'
+          /**
+           * Plugin security-pin — Verrouillage PIN/SHA-256 & code de récupération
+           * Signature : # Kele-GN #
+           */
+          async function sha256Hex(text) {
+            if (typeof crypto !== "undefined" && crypto.subtle && typeof TextEncoder !== "undefined") {
+              const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+              return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+            }
+            // Repli déterministe minimal si crypto.subtle est indisponible (HTTP non sécurisé)
+            let h1 = 0xdeadbeef ^ text.length;
+            let h2 = 0x41c6ce57 ^ text.length;
+            for (let i = 0; i < text.length; i++) {
+              const ch = text.charCodeAt(i);
+              h1 = Math.imul(h1 ^ ch, 2654435761);
+              h2 = Math.imul(h2 ^ ch, 1597334677);
+            }
+            return `fb-${(h1 >>> 0).toString(16)}-${(h2 >>> 0).toString(16)}`;
+          }
+
+          export function init(config, loadedPlugins = {}) {
+            const storage = loadedPlugins.storage;
+            const salt = config.app_id || config.slug || "kelegn";
+            const KEY = "security_pin_data";
+
+            return {
+              isConfigured() {
+                return Boolean(storage && storage.get(KEY));
+              },
+              async setPin(pin, recoveryCode) {
+                const pinHash = await sha256Hex(`${salt}:pin:${pin}`);
+                const recHash = await sha256Hex(`${salt}:rec:${recoveryCode}`);
+                const payload = { pinHash, recHash, updatedAt: new Date().toISOString() };
+                if (storage) storage.set(KEY, payload);
+                return true;
+              },
+              async verifyPin(pin) {
+                const data = storage ? storage.get(KEY) : null;
+                if (!data) return false;
+                return (await sha256Hex(`${salt}:pin:${pin}`)) === data.pinHash;
+              },
+              async verifyRecovery(recoveryCode) {
+                const data = storage ? storage.get(KEY) : null;
+                if (!data) return false;
+                return (await sha256Hex(`${salt}:rec:${recoveryCode}`)) === data.recHash;
+              },
+              clear() {
+                if (storage) storage.remove(KEY);
+              }
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/notes.js" <<'__EOF__'
+          /**
+           * Plugin notes — Bloc-notes multi-pages avec export texte/JSON
+           * Signature : # Kele-GN #
+           */
+          export function init(config, loadedPlugins = {}) {
+            const storage = loadedPlugins.storage;
+            const KEY = "notes_pages";
+
+            const getAll = () => (storage ? storage.get(KEY, []) : []);
+            const saveAll = (list) => (storage ? storage.set(KEY, list) : false);
+
+            return {
+              list: getAll,
+              create(title = "Note", content = "") {
+                const list = getAll();
+                const page = {
+                  id: `note-${Date.now()}`,
+                  title,
+                  content,
+                  updatedAt: new Date().toISOString()
+                };
+                list.unshift(page);
+                saveAll(list);
+                return page;
+              },
+              update(id, patch = {}) {
+                const list = getAll().map((p) =>
+                  p.id === id ? { ...p, ...patch, updatedAt: new Date().toISOString() } : p
+                );
+                saveAll(list);
+                return list.find((p) => p.id === id) || null;
+              },
+              remove(id) {
+                saveAll(getAll().filter((p) => p.id !== id));
+              },
+              exportText() {
+                return getAll()
+                  .map((p) => `# ${p.title}\n${p.content}\n`)
+                  .join("\n---\n");
+              }
+            };
+          }
+          __EOF__
+
+          write_file "core/plugins/backup-json.js" <<'__EOF__'
+          /**
+           * Plugin backup-json — Export / Import JSON complet isolé par app
+           * Signature : # Kele-GN #
+           */
+          export function init(config, loadedPlugins = {}) {
+            const storage = loadedPlugins.storage;
+
+            return {
+              exportObject() {
+                return {
+                  signature: config.signature || "# Kele-GN #",
+                  app_id: config.app_id,
+                  slug: config.slug,
+                  exportedAt: new Date().toISOString(),
+                  data: storage ? storage.exportAll() : {}
+                };
+              },
+              exportJson() {
+                return JSON.stringify(this.exportObject(), null, 2);
+              },
+              importJson(raw) {
+                const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+                if (!parsed || typeof parsed !== "object" || typeof parsed.data !== "object") {
+                  throw new Error("Format de sauvegarde JSON invalide");
+                }
+                if (storage) storage.importAll(parsed.data);
+                return { importedKeys: Object.keys(parsed.data).length };
+              },
+              downloadFile(filename = `${config.slug || "app"}-backup.json`) {
+                if (typeof document === "undefined") return;
+                const blob = new Blob([this.exportJson()], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = filename;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }
+            };
+          }
+          __EOF__
+
+          write_file "template-app/config.json" <<'__EOF__'
+          {
+            "slug": "__APP_SLUG__",
+            "name": "__APP_NAME__",
+            "app_id": "__APP_ID__",
+            "signature": "__APP_SIGNATURE__",
+            "versionName": "1.0.0",
+            "versionCode": 1,
+            "corePath": "../../core/plugins",
+            "swPath": "./sw.js",
+            "defaultRoute": "home",
+            "plugins": [
+              "storage",
+              "offline-sw",
+              "toast",
+              "router",
+              "notes",
+              "backup-json"
+            ]
+          }
+          __EOF__
+
+          write_file "template-app/manifest.json" <<'__EOF__'
+          {
+            "id": "__APP_ID__",
+            "name": "__APP_NAME__",
+            "short_name": "__APP_SLUG__",
+            "description": "__APP_NAME__ — # Kele-GN #",
+            "start_url": "./index.html",
+            "display": "standalone",
+            "background_color": "#0f172a",
+            "theme_color": "#0f766e",
+            "icons": []
+          }
+          __EOF__
+
+          write_file "template-app/sw.js" <<'__EOF__'
+          // Service Worker généré — __APP_SIGNATURE__
+          const CACHE_NAME = "kg-__APP_SLUG__-v1";
+          const ASSETS = ["./", "./index.html", "./config.json", "./manifest.json"];
+
+          self.addEventListener("install", (event) => {
+            event.waitUntil(
+              caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {})
+            );
+            self.skipWaiting();
+          });
+
+          self.addEventListener("activate", (event) => {
+            event.waitUntil(
+              caches.keys().then((keys) =>
+                Promise.all(keys.filter((k) => k.startsWith("kg-__APP_SLUG__-") && k !== CACHE_NAME).map((k) => caches.delete(k)))
+              )
+            );
+            self.clients.claim();
+          });
+
+          self.addEventListener("fetch", (event) => {
+            if (event.request.method !== "GET") return;
+            event.respondWith(
+              caches.match(event.request).then((cached) =>
+                cached || fetch(event.request).then((resp) => {
+                  const copy = resp.clone();
+                  caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+                  return resp;
+                }).catch(() => cached)
+              )
+            );
+          });
+          __EOF__
+
+          write_file "template-app/index.html" <<'__EOF__'
+          <!doctype html>
+          <html lang="fr">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>__APP_NAME__</title>
+            <link rel="manifest" href="./manifest.json">
+            <meta name="theme-color" content="#0f766e">
+            <style>
+              body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #0f172a; color: #f8fafc; }
+              header { border-bottom: 1px solid #334155; padding-bottom: 10px; margin-bottom: 14px; }
+              nav { display: flex; gap: 8px; margin-bottom: 14px; }
+              button { background: #0f766e; color: #fff; border: 0; padding: 8px 12px; border-radius: 8px; cursor: pointer; }
+              .card { background: #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+              .sig { opacity: 0.7; font-size: 12px; }
+            </style>
+          </head>
+          <body>
+            <header>
+              <h1>__APP_NAME__</h1>
+              <div class="sig">__APP_ID__ • __APP_SIGNATURE__</div>
+            </header>
+
+            <nav>
+              <button data-kg-nav="home">Accueil</button>
+              <button data-kg-nav="notes">Notes</button>
+              <button data-kg-nav="info">Système</button>
+            </nav>
+
+            <section class="card" data-kg-view="home">
+              <p>Application générée depuis le Dépôt Universel <code>mon-usine-apps</code>.</p>
+              <div id="status">Initialisation…</div>
+            </section>
+
+            <section class="card" data-kg-view="notes" hidden>
+              <p>Module Notes prêt.</p>
+            </section>
+
+            <section class="card" data-kg-view="info" hidden>
+              <pre id="diag" style="white-space:pre-wrap;font-size:12px;"></pre>
+            </section>
+
+            <script type="module">
+              import { loadApp } from "../../core/loader.js";
+              const app = await loadApp("./config.json");
+              document.getElementById("status").textContent =
+                `Plugins actifs : ${Object.keys(app.plugins).join(", ") || "aucun"}`;
+              document.getElementById("diag").textContent = JSON.stringify({
+                app_id: app.config.app_id,
+                slug: app.config.slug,
+                signature: app.config.signature,
+                plugins: Object.keys(app.plugins),
+                errors: app.errors
+              }, null, 2);
+              app.plugins.toast?.show(`${app.config.name} prêt`, { type: "success" });
+            </script>
+          </body>
+          </html>
+          __EOF__
+
+          write_file "scripts/create-app.mjs" <<'__EOF__'
+          /**
+           * Générateur d'application isolée depuis template-app/
+           * Signature : # Kele-GN #
+           */
+          import fs from "node:fs";
+          import path from "node:path";
+
+          const args = {};
+          for (let i = 2; i < process.argv.length; i++) {
+            const a = process.argv[i];
+            if (a.startsWith("--") && i + 1 < process.argv.length) {
+              args[a.slice(2)] = process.argv[++i];
+            }
+          }
+
+          const slug = (args.slug || process.env.APP_SLUG || "").trim().toLowerCase();
+          const name = (args.name || process.env.APP_NAME || "").trim();
+          const appId = (args["app-id"] || process.env.APP_ID || "").trim();
+          const signature = (args.signature || process.env.APP_SIGNATURE || "# Kele-GN #").trim();
+
+          if (!/^[a-z][a-z0-9-]{1,40}$/.test(slug)) {
+            console.error(`Slug invalide: "${slug}" (ex: mon-app-1)`);
+            process.exit(1);
+          }
+          if (!name) {
+            console.error("Nom d'application manquant (--name)");
+            process.exit(1);
+          }
+          if (!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$/.test(appId)) {
+            console.error(`app_id reverse-DNS invalide: "${appId}" (ex: com.kelegn.${slug.replace(/-/g, "")})`);
+            process.exit(1);
+          }
+
+          const root = process.cwd();
+          const srcDir = path.join(root, "template-app");
+          const dstDir = path.join(root, "apps", slug);
+
+          if (!fs.existsSync(srcDir)) {
+            console.error("Dossier template-app/ introuvable.");
+            process.exit(1);
+          }
+          if (fs.existsSync(dstDir)) {
+            console.error(`REFUS: apps/${slug} existe déjà (écrasement silencieux interdit).`);
+            process.exit(1);
+          }
+
+          const replacements = {
+            "__APP_SLUG__": slug,
+            "__APP_NAME__": name,
+            "__APP_ID__": appId,
+            "__APP_SIGNATURE__": signature
+          };
+
+          const TEXT_EXT = new Set([".html", ".json", ".js", ".mjs", ".css", ".md", ".txt", ".xml", ".svg"]);
+
+          function copyRecursive(from, to) {
+            fs.mkdirSync(to, { recursive: true });
+            for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+              const fromPath = path.join(from, entry.name);
+              const toPath = path.join(to, entry.name);
+              if (entry.isDirectory()) {
+                copyRecursive(fromPath, toPath);
+              } else {
+                const ext = path.extname(entry.name).toLowerCase();
+                if (TEXT_EXT.has(ext) || entry.name === ".gitkeep") {
+                  let content = fs.readFileSync(fromPath, "utf8");
+                  for (const [token, val] of Object.entries(replacements)) {
+                    content = content.replaceAll(token, val);
+                  }
+                  fs.writeFileSync(toPath, content, { encoding: "utf8" });
+                } else {
+                  fs.copyFileSync(fromPath, toPath);
+                }
+              }
+            }
+          }
+
+          copyRecursive(srcDir, dstDir);
+          console.log(`OK: apps/${slug}/ créée pour ${appId} (${signature})`);
+          __EOF__
+
+          write_file ".github/workflows/create-app.yml" <<'__EOF__'
+          name: "Créer une App (create-app)"
+
+          on:
+            workflow_dispatch:
+              inputs:
+                slug:
+                  description: "Slug de l'app (ex: mon-app)"
+                  required: true
+                  type: string
+                name:
+                  description: "Nom affiché de l'app"
+                  required: true
+                  type: string
+                app_id:
+                  description: "Identifiant reverse-DNS (ex: com.kelegn.monapp)"
+                  required: true
+                  type: string
+                signature:
+                  description: "Signature obligatoire"
+                  required: false
+                  default: "# Kele-GN #"
+                  type: string
+
+          permissions:
+            contents: write
+
+          jobs:
+            create-app:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Checkout
+                  uses: actions/checkout@v4
+
+                - name: Setup Node.js
+                  uses: actions/setup-node@v4
+                  with:
+                    node-version: "22"
+
+                - name: Générer apps/<slug>/
+                  env:
+                    APP_SLUG: ${{ github.event.inputs.slug }}
+                    APP_NAME: ${{ github.event.inputs.name }}
+                    APP_ID: ${{ github.event.inputs.app_id }}
+                    APP_SIGNATURE: ${{ github.event.inputs.signature }}
+                  run: node scripts/create-app.mjs
+
+                - name: Commiter uniquement apps/<slug>/
+                  env:
+                    APP_SLUG: ${{ github.event.inputs.slug }}
+                  run: |
+                    git config user.name "kg-bot"
+                    git config user.email "kg-bot@users.noreply.github.com"
+                    git add "apps/${APP_SLUG}"
+                    git diff --cached --quiet && echo "Aucun changement" && exit 0
+                    git commit -m "feat(app): créer apps/${APP_SLUG} (# Kele-GN #)"
+                    git push
+          __EOF__
+
+          write_file ".github/workflows/kg-studio-build.yml" <<'__EOF__'
+          name: "KG-Studio Build (Multi-Stack)"
+
+          on:
+            workflow_dispatch:
+              inputs:
+                app_id:
+                  description: "Identifiant reverse-DNS (ex: com.kelegn.monapp)"
+                  required: true
+                  type: string
+                slug:
+                  description: "Slug de l'app dans apps/<slug>/"
+                  required: true
+                  type: string
+                name:
+                  description: "Nom de l'application"
+                  required: true
+                  type: string
+                version_name:
+                  description: "versionName (ex: 1.0.0)"
+                  required: false
+                  default: "1.0.0"
+                  type: string
+                version_code:
+                  description: "versionCode (entier)"
+                  required: false
+                  default: "1"
+                  type: string
+                stack:
+                  description: "Stack cible"
+                  required: true
+                  type: choice
+                  options:
+                    - web-pwa
+                    - capacitor
+                    - kotlin-java
+                    - flutter-dart
+                    - native-ndk
+                signature:
+                  description: "Signature obligatoire"
+                  required: false
+                  default: "# Kele-GN #"
+                  type: string
+            repository_dispatch:
+              types: [kg-studio-build]
+
+          permissions:
+            contents: read
+
+          jobs:
+            validate:
+              name: "1. Validation pré-build"
+              runs-on: ubuntu-latest
+              outputs:
+                app_id: ${{ steps.vars.outputs.app_id }}
+                slug: ${{ steps.vars.outputs.slug }}
+                name: ${{ steps.vars.outputs.name }}
+                version_name: ${{ steps.vars.outputs.version_name }}
+                version_code: ${{ steps.vars.outputs.version_code }}
+                stack: ${{ steps.vars.outputs.stack }}
+              steps:
+                - uses: actions/checkout@v4
+                - id: vars
+                  env:
+                    IN_APP_ID: ${{ github.event.inputs.app_id || github.event.client_payload.app_id }}
+                    IN_SLUG: ${{ github.event.inputs.slug || github.event.client_payload.slug }}
+                    IN_NAME: ${{ github.event.inputs.name || github.event.client_payload.name }}
+                    IN_VNAME: ${{ github.event.inputs.version_name || github.event.client_payload.version_name || '1.0.0' }}
+                    IN_VCODE: ${{ github.event.inputs.version_code || github.event.client_payload.version_code || '1' }}
+                    IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'web-pwa' }}
+                  run: |
+                    set -euo pipefail
+                    if ! echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$'; then
+                      echo "ERREUR: app_id invalide ($IN_APP_ID)"
+                      exit 1
+                    fi
+                    if ! echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$'; then
+                      echo "ERREUR: slug invalide ($IN_SLUG)"
+                      exit 1
+                    fi
+                    if [ ! -d "apps/$IN_SLUG" ]; then
+                      echo "ERREUR: apps/$IN_SLUG introuvable. Lancez create-app.yml d'abord."
+                      exit 1
+                    fi
+                    {
+                      echo "app_id=$IN_APP_ID"
+                      echo "slug=$IN_SLUG"
+                      echo "name=$IN_NAME"
+                      echo "version_name=$IN_VNAME"
+                      echo "version_code=$IN_VCODE"
+                      echo "stack=$IN_STACK"
+                    } >> "$GITHUB_OUTPUT"
+
+            build-web-pwa:
+              name: "2. Build Web / PWA"
+              needs: validate
+              if: needs.validate.outputs.stack == 'web-pwa'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-node@v4
+                  with:
+                    node-version: "22"
+                - name: Empaqueter bundle Web/PWA isolé
+                  env:
+                    SLUG: ${{ needs.validate.outputs.slug }}
+                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                  run: |
+                    set -euo pipefail
+                    mkdir -p "out/core" "out/apps"
+                    cp -r core/. "out/core/"
+                    cp -r "apps/${SLUG}" "out/apps/${SLUG}"
+                    sha256sum "out/apps/${SLUG}/config.json" > "out/build.sha256"
+                    echo "Build Web/PWA prêt pour ${APP_ID}" > "out/BUILD_INFO.txt"
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: web-pwa-${{ needs.validate.outputs.slug }}
+                    path: out/
+
+            build-capacitor:
+              name: "2. Build Capacitor (APK)"
+              needs: validate
+              if: needs.validate.outputs.stack == 'capacitor'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-node@v4
+                  with:
+                    node-version: "22"
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                - name: Préparer contexte Capacitor (pipeline prêt)
+                  env:
+                    SLUG: ${{ needs.validate.outputs.slug }}
+                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                  run: |
+                    echo "Stack Capacitor détectée pour ${APP_ID} (apps/${SLUG})."
+                    echo "Ajoutez capacitor.config.json et le projet android/ pour compiler assembleRelease."
+                    mkdir -p out
+                    echo "ready:capacitor:${APP_ID}" > out/BUILD_INFO.txt
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: capacitor-${{ needs.validate.outputs.slug }}
+                    path: out/
+
+            build-kotlin-java:
+              name: "2. Build Kotlin/Java (Gradle)"
+              needs: validate
+              if: needs.validate.outputs.stack == 'kotlin-java'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                - name: Préparer build Kotlin/Java
+                  env:
+                    SLUG: ${{ needs.validate.outputs.slug }}
+                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                  run: |
+                    mkdir -p out
+                    echo "ready:kotlin-java:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
+                    if [ -f "apps/${SLUG}/gradlew" ]; then
+                      cd "apps/${SLUG}" && chmod +x gradlew && ./gradlew assembleDebug
+                    fi
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: kotlin-java-${{ needs.validate.outputs.slug }}
+                    path: out/
+
+            build-flutter-dart:
+              name: "2. Build Flutter/Dart"
+              needs: validate
+              if: needs.validate.outputs.stack == 'flutter-dart'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                - name: Préparer build Flutter/Dart
+                  env:
+                    SLUG: ${{ needs.validate.outputs.slug }}
+                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                  run: |
+                    mkdir -p out
+                    echo "ready:flutter-dart:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: flutter-dart-${{ needs.validate.outputs.slug }}
+                    path: out/
+
+            build-native-ndk:
+              name: "2. Build Native NDK (C/C++/Rust)"
+              needs: validate
+              if: needs.validate.outputs.stack == 'native-ndk'
+              runs-on: ubuntu-latest
+              steps:
+                - uses: actions/checkout@v4
+                - uses: actions/setup-java@v4
+                  with:
+                    distribution: temurin
+                    java-version: "17"
+                - name: Préparer build NDK multi-ABI
+                  env:
+                    SLUG: ${{ needs.validate.outputs.slug }}
+                    APP_ID: ${{ needs.validate.outputs.app_id }}
+                  run: |
+                    mkdir -p out
+                    echo "ready:native-ndk:${APP_ID} (ABIs: arm64-v8a, armeabi-v7a, x86_64)" > out/BUILD_INFO.txt
+                - uses: actions/upload-artifact@v4
+                  with:
+                    name: native-ndk-${{ needs.validate.outputs.slug }}
+                    path: out/
+          __EOF__
+
+      - name: Valider les fichiers JS/JSON générés
+        run: |
+          set -euo pipefail
+          node --check core/loader.js
+          for f in core/plugins/*.js template-app/sw.js scripts/create-app.mjs; do
+            node --check "$f"
+          done
+          node -e 'JSON.parse(require("fs").readFileSync("template-app/config.json","utf8"))'
+          node -e 'JSON.parse(require("fs").readFileSync("template-app/manifest.json","utf8"))'
+          echo "Validation syntaxique réussie."
+
+      - name: Commiter et pousser la structure sur GitHub
+        run: |
+          set -euo pipefail
+          git config user.name "kg-bot"
+          git config user.email "kg-bot@users.noreply.github.com"
+          git add .gitignore README.md core template-app apps scripts .github/workflows/create-app.yml .github/workflows/kg-studio-build.yml
+          if git diff --cached --quiet; then
+            echo "Rien de nouveau à commiter."
+            exit 0
+          fi
+          git commit -m "chore: bootstrap dépôt universel mon-usine-apps (# Kele-GN #)"
+          git push
