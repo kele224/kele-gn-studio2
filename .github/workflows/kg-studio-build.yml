@@ -63,9 +63,10 @@ jobs:
           IN_VNAME: ${{ github.event.inputs.version_name || github.event.client_payload.version_name || '1.0.0' }}
           IN_VCODE: ${{ github.event.inputs.version_code || github.event.client_payload.version_code || '1' }}
           IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'capacitor' }}
-          IN_SIG: ${{ github.event.inputs.signature || github.event.client_payload.signature || '# Kele-GN #' }}
+          IN_SIG: ${{ github.event.inputs.signature || github.event.client_payload.signature }}
         run: |
           set -euo pipefail
+          IN_SIG="${IN_SIG:-# Kele-GN #}"
           echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$' || { echo "ERREUR: app_id invalide ($IN_APP_ID)"; exit 1; }
           echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$' || { echo "ERREUR: slug invalide ($IN_SLUG)"; exit 1; }
           echo "$IN_VCODE" | grep -Eq '^[0-9]+$' || { echo "ERREUR: version_code invalide ($IN_VCODE)"; exit 1; }
