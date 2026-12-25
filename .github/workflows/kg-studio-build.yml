@@ -108,7 +108,7 @@ jobs:
           path: out/
 
   build-capacitor:
-    name: "2. Compiler APK Android (Capacitor)"
+    name: "2. Compiler APK Android (Capacitor + Plugins natifs)"
     needs: validate
     if: needs.validate.outputs.stack == 'capacitor'
     runs-on: ubuntu-latest
@@ -134,9 +134,8 @@ jobs:
             yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
             "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
           fi
-          ls -la "$SDK/platforms" || true
 
-      - name: Préparer le projet Capacitor et les permissions
+      - name: Préparer Capacitor, plugins natifs et permissions
         env:
           APP_ID: ${{ needs.validate.outputs.app_id }}
           APP_NAME: ${{ needs.validate.outputs.name }}
@@ -152,7 +151,6 @@ jobs:
           cp -r "apps/${SLUG}/." cap-build/www/
           cp -r core/. cap-build/www/core/
 
-          # Adapter les chemins relatifs si l'app importe ../../core/
           if [ -f cap-build/www/index.html ]; then
             node -e '
               const fs = require("fs");
@@ -173,7 +171,14 @@ jobs:
 
           cd cap-build
           npm init -y > /dev/null
-          npm install --no-audit --no-fund @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm install --no-audit --no-fund --legacy-peer-deps \
+            @capacitor/core@6 \
+            @capacitor/cli@6 \
+            @capacitor/android@6 \
+            @capacitor/local-notifications@6 \
+            @capacitor/geolocation@6 \
+            @capacitor/haptics@6 \
+            @capgo/capacitor-native-biometric@6
 
           node -e '
             const fs = require("fs");
@@ -181,14 +186,19 @@ jobs:
               appId: process.env.APP_ID,
               appName: process.env.APP_NAME,
               webDir: "www",
-              bundledWebRuntime: false
+              bundledWebRuntime: false,
+              plugins: {
+                LocalNotifications: {
+                  iconColor: "#10b981",
+                  sound: "default"
+                }
+              }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2), "utf8");
           '
 
           npx cap add android
 
-          # Mettre à jour versionCode et versionName dans android/app/build.gradle
           node -e '
             const fs = require("fs");
             const p = "android/app/build.gradle";
@@ -198,12 +208,24 @@ jobs:
             fs.writeFileSync(p, g, "utf8");
           '
 
-          # Injecter les permissions Android (GPS, notifications, empreinte, etc.)
           node -e '
             const fs = require("fs");
             const mPath = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(mPath, "utf8");
-            const perms = new Set(["INTERNET", "ACCESS_NETWORK_STATE", "VIBRATE", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "USE_BIOMETRIC", "POST_NOTIFICATIONS"]);
+            const perms = new Set([
+              "INTERNET",
+              "ACCESS_NETWORK_STATE",
+              "VIBRATE",
+              "WAKE_LOCK",
+              "RECEIVE_BOOT_COMPLETED",
+              "SCHEDULE_EXACT_ALARM",
+              "USE_EXACT_ALARM",
+              "POST_NOTIFICATIONS",
+              "USE_BIOMETRIC",
+              "USE_FINGERPRINT",
+              "ACCESS_COARSE_LOCATION",
+              "ACCESS_FINE_LOCATION"
+            ]);
             if (fs.existsSync("www/config.json")) {
               try {
                 const cfg = JSON.parse(fs.readFileSync("www/config.json", "utf8"));
@@ -243,6 +265,7 @@ jobs:
             echo "slug=${SLUG}"
             echo "version=${VERSION_NAME} (${VERSION_CODE})"
             echo "signature=${SIGNATURE}"
+            echo "plugins=local-notifications,geolocation,haptics,native-biometric"
           } > out/BUILD_INFO.txt
 
       - uses: actions/upload-artifact@v4
