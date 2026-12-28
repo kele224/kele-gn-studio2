@@ -1,5 +1,4 @@
 /* KG Alarme GPS (Plugins Natifs Android) — # Kele-GN # */
-const DEFAULT_PIN = "1234";
 const STORE_KEY = "kg_alarms_gps_v2";
 const ALARM_CHANNEL = "kg-alarm-channel";
 
@@ -22,9 +21,26 @@ const ringTitle = document.getElementById("ringTitle");
 
 const CapPlugins = (window.Capacitor && window.Capacitor.Plugins) ? window.Capacitor.Plugins : {};
 const LocalNotifications = CapPlugins.LocalNotifications || null;
-const NativeBiometric = CapPlugins.NativeBiometric || null;
+const NativeBiometric = window.KGNativeBiometric || null;
 const CapGeo = CapPlugins.Geolocation || null;
 const Haptics = CapPlugins.Haptics || null;
+const SecurityPin = window.KGSecurityPin;
+
+function updatePinControls() {
+  const configured = SecurityPin?.isConfigured() ?? false;
+  document.getElementById("btnSetupPin").hidden = configured;
+  document.getElementById("btnPin").hidden = !configured;
+  document.getElementById("btnRecovery").hidden = !configured;
+  document.getElementById("pinInput").placeholder = configured
+    ? "PIN (4 à 8 chiffres)"
+    : "Créer un PIN (4 à 8 chiffres)";
+  document.getElementById("recoveryInput").placeholder = configured
+    ? "Code de récupération"
+    : "Code de récupération à conserver";
+  if (!configured) {
+    lockMsg.textContent = "Configure un PIN et un code de récupération.";
+  }
+}
 
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(alarms)); } catch (e) {}
@@ -97,10 +113,44 @@ async function unlock() {
   console.log("Application déverrouillée — # Kele-GN #");
 }
 
-document.getElementById("btnPin").addEventListener("click", () => {
+document.getElementById("btnSetupPin").addEventListener("click", async () => {
   const pin = document.getElementById("pinInput").value.trim();
-  if (pin === DEFAULT_PIN) unlock();
-  else lockMsg.textContent = "PIN incorrect (essaie 1234)";
+  const recoveryCode = document.getElementById("recoveryInput").value.trim();
+  try {
+    await SecurityPin.setPin(pin, recoveryCode);
+    document.getElementById("pinInput").value = "";
+    document.getElementById("recoveryInput").value = "";
+    updatePinControls();
+    lockMsg.textContent = "PIN enregistré. Conserve ton code de récupération.";
+  } catch (e) {
+    lockMsg.textContent = e.message || "Impossible d'enregistrer le PIN.";
+  }
+});
+
+document.getElementById("btnPin").addEventListener("click", async () => {
+  const pin = document.getElementById("pinInput").value.trim();
+  try {
+    if (await SecurityPin.verifyPin(pin)) {
+      await unlock();
+    } else {
+      lockMsg.textContent = "PIN incorrect.";
+    }
+  } catch (e) {
+    lockMsg.textContent = e.message || "Impossible de vérifier le PIN.";
+  }
+});
+
+document.getElementById("btnRecovery").addEventListener("click", async () => {
+  const recoveryCode = document.getElementById("recoveryInput").value.trim();
+  try {
+    if (await SecurityPin.verifyRecovery(recoveryCode)) {
+      await unlock();
+    } else {
+      lockMsg.textContent = "Code de récupération incorrect.";
+    }
+  } catch (e) {
+    lockMsg.textContent = e.message || "Impossible de vérifier le code.";
+  }
 });
 
 document.getElementById("btnBio").addEventListener("click", async () => {
@@ -109,10 +159,10 @@ document.getElementById("btnBio").addEventListener("click", async () => {
       lockMsg.textContent = "Vérification de l'empreinte...";
       const avail = await NativeBiometric.isAvailable();
       if (!avail || !avail.isAvailable) {
-        lockMsg.textContent = "Aucune empreinte enregistrée sur ce téléphone — utilise le PIN 1234";
+        lockMsg.textContent = "Biométrie non configurée sur ce téléphone — utilise ton PIN.";
         return;
       }
-      await NativeBiometric.verifyIdentity({
+      await NativeBiometric.authenticate({
         reason: "Déverrouiller KG Alarme GPS",
         title: "Empreinte digitale",
         subtitle: "# Kele-GN #",
@@ -123,11 +173,11 @@ document.getElementById("btnBio").addEventListener("click", async () => {
       await unlock();
       return;
     } catch (e) {
-      lockMsg.textContent = "Empreinte annulée ou refusée — utilise le PIN 1234";
+      lockMsg.textContent = "Empreinte annulée ou refusée — utilise ton PIN.";
       return;
     }
   }
-  lockMsg.textContent = "Mode aperçu (sans capteur natif) — utilise le PIN 1234";
+  lockMsg.textContent = "Biométrie native indisponible — utilise ton PIN.";
 });
 
 function playBeep() {
@@ -296,3 +346,4 @@ setInterval(() => {
 }, 1000);
 
 console.log("KG Alarme GPS (Natifs) prêt — # Kele-GN #");
+updatePinControls();

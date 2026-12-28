@@ -18,6 +18,13 @@ export async function loadApp(configUrl = "./config.json") {
   const plugins = {};
   const errors = [];
   const basePath = config.corePath || "../../core/plugins";
+  const appBaseUrl = typeof document !== "undefined" && document.baseURI
+    ? document.baseURI
+    : import.meta.url;
+  const pluginBaseUrl = new URL(
+    basePath.endsWith("/") ? basePath : `${basePath}/`,
+    appBaseUrl
+  );
 
   for (const rawName of pluginNames) {
     const name = String(rawName).trim().replace(/\.js$/, "");
@@ -26,7 +33,7 @@ export async function loadApp(configUrl = "./config.json") {
       continue;
     }
     try {
-      const mod = await import(`${basePath}/${name}.js`);
+      const mod = await import(new URL(`${name}.js`, pluginBaseUrl).href);
       if (typeof mod.init !== "function") {
         throw new Error(`Le plugin "${name}" n'exporte pas init(config, loadedPlugins)`);
       }
