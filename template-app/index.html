@@ -31,6 +31,11 @@
   </section>
   <section class="card" data-kg-view="notes" hidden><p>Module Notes prêt.</p></section>
   <section class="card" data-kg-view="info" hidden><pre id="diag" style="white-space:pre-wrap;font-size:12px;"></pre></section>
+  <section class="card">
+    <h2>Authentification biométrique</h2>
+    <p id="biometric-status">Vérification de la disponibilité…</p>
+    <button id="biometric-authenticate" type="button">Confirmer avec biométrie</button>
+  </section>
   <script type="module">
     import { loadApp } from "../../core/loader.js";
     const app = await loadApp("./config.json");
@@ -44,6 +49,23 @@
       errors: app.errors
     }, null, 2);
     app.plugins.toast?.show(`${app.config.name} prêt`, { type: "success" });
+
+    const biometricStatus = document.getElementById("biometric-status");
+    const biometricButton = document.getElementById("biometric-authenticate");
+    const availability = await app.plugins["native-biometric"]?.isAvailable();
+    biometricStatus.textContent = availability?.isAvailable
+      ? "Biométrie disponible sur cet appareil."
+      : "Biométrie native disponible uniquement dans une application Android compatible.";
+    biometricButton.addEventListener("click", async () => {
+      try {
+        await app.plugins["native-biometric"].authenticate({
+          reason: `Confirmer votre identité pour ${app.config.name}`
+        });
+        biometricStatus.textContent = "Identité confirmée par Android.";
+      } catch (error) {
+        biometricStatus.textContent = error.message || "Authentification biométrique impossible.";
+      }
+    });
   </script>
 </body>
 </html>

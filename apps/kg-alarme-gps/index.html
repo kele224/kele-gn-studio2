@@ -20,11 +20,14 @@
   <main class="container">
     <section id="lockScreen" class="card">
       <h2>🔒 Verrouillage</h2>
-      <p class="muted">Déverrouille avec ton empreinte ou ton code PIN.</p>
-      <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="PIN (défaut : 1234)">
+      <p class="muted">Déverrouille avec ton empreinte ou configure un PIN personnel.</p>
+      <input id="pinInput" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (4 à 8 chiffres)" autocomplete="new-password">
+      <input id="recoveryInput" type="password" placeholder="Code de récupération à conserver" autocomplete="new-password">
       <div class="row">
         <button id="btnBio" type="button" class="btn-gold">👆 Empreinte</button>
-        <button id="btnPin" type="button">Déverrouiller</button>
+        <button id="btnSetupPin" type="button">Créer le PIN</button>
+        <button id="btnPin" type="button" hidden>Déverrouiller avec PIN</button>
+        <button id="btnRecovery" type="button" hidden>Code de récupération</button>
       </div>
       <p id="lockMsg" class="msg"></p>
     </section>
@@ -63,6 +66,15 @@
   </main>
 
   <footer>Kele-GN Studio — <strong># Kele-GN #</strong></footer>
-  <script src="app.js"></script>
+  <script type="module">
+    import { init as initStorage } from "../../core/plugins/storage.js";
+    import { init as initSecurityPin } from "../../core/plugins/security-pin.js";
+    import { init as initNativeBiometric } from "../../core/plugins/native-biometric.js";
+
+    const config = await (await fetch("./config.json", { cache: "no-store" })).json();
+    window.KGSecurityPin = initSecurityPin(config, { storage: initStorage(config) });
+    window.KGNativeBiometric = initNativeBiometric(config);
+    await import("./app.js");
+  </script>
 </body>
 </html>

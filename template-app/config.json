@@ -8,5 +8,5 @@
   "corePath": "../../core/plugins",
   "swPath": "./sw.js",
   "defaultRoute": "home",
-  "plugins": ["storage", "offline-sw", "toast", "router", "notes", "backup-json"]
+  "plugins": ["storage", "offline-sw", "toast", "router", "notes", "backup-json", "native-biometric"]
 }

@@ -9,5 +9,6 @@ build/
 *.p12
 .env
 .env.*
+.studio-secrets
 .DS_Store
 *.log

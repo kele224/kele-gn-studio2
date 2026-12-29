@@ -1,4 +1,5 @@
 name: "KG-Studio Build (Multi-Stack)"
+run-name: "KG-Studio ${{ github.event.client_payload.request_id || github.event.inputs.request_id || github.run_id }}"
 
 on:
   workflow_dispatch:
@@ -8,7 +9,7 @@ on:
         required: true
         type: string
       slug:
-        description: "Slug de l'app dans apps/<slug>/"
+        description: "Slug de l'application à générer ou compiler"
         required: true
         type: string
       name:
@@ -35,6 +36,14 @@ on:
         required: false
         default: "# Kele-GN #"
         type: string
+      html:
+        description: "Document HTML autonome envoyé par KG-Studio (maximum 24 Kio, styles/scripts intégrés)"
+        required: false
+        type: string
+      request_id:
+        description: "Identifiant de requête transmis par KG-Studio"
+        required: false
+        type: string
   repository_dispatch:
     types: [kg-studio-build]
 
@@ -53,6 +62,7 @@ jobs:
       version_code: ${{ steps.vars.outputs.version_code }}
       stack: ${{ steps.vars.outputs.stack }}
       signature: ${{ steps.vars.outputs.signature }}
+      external_html: ${{ steps.vars.outputs.external_html }}
     steps:
       - uses: actions/checkout@v4
       - id: vars
@@ -64,13 +74,40 @@ jobs:
           IN_VCODE: ${{ github.event.inputs.version_code || github.event.client_payload.version_code || '1' }}
           IN_STACK: ${{ github.event.inputs.stack || github.event.client_payload.stack || 'capacitor' }}
           IN_SIG: ${{ github.event.inputs.signature || github.event.client_payload.signature }}
+          IN_HTML: ${{ github.event.inputs.html || github.event.client_payload.html }}
+          IN_REQUEST_ID: ${{ github.event.inputs.request_id || github.event.client_payload.request_id }}
         run: |
           set -euo pipefail
           IN_SIG="${IN_SIG:-# Kele-GN #}"
           echo "$IN_APP_ID" | grep -Eq '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$' || { echo "ERREUR: app_id invalide ($IN_APP_ID)"; exit 1; }
           echo "$IN_SLUG" | grep -Eq '^[a-z][a-z0-9-]{1,40}$' || { echo "ERREUR: slug invalide ($IN_SLUG)"; exit 1; }
-          echo "$IN_VCODE" | grep -Eq '^[0-9]+$' || { echo "ERREUR: version_code invalide ($IN_VCODE)"; exit 1; }
-          [ -d "apps/$IN_SLUG" ] || { echo "ERREUR: apps/$IN_SLUG introuvable"; exit 1; }
+          [ -n "$IN_NAME" ] || { echo "ERREUR: nom d'application manquant"; exit 1; }
+          [[ "$IN_NAME" != *$'\n'* && "$IN_NAME" != *$'\r'* ]] || { echo "ERREUR: nom d'application invalide"; exit 1; }
+          [[ "$IN_SIG" != *$'\n'* && "$IN_SIG" != *$'\r'* ]] || { echo "ERREUR: signature invalide"; exit 1; }
+          echo "$IN_VNAME" | grep -Eq '^[0-9]+(\.[0-9]+){0,2}([-+][A-Za-z0-9.-]+)?$' || { echo "ERREUR: version_name invalide ($IN_VNAME)"; exit 1; }
+          echo "$IN_VCODE" | grep -Eq '^[1-9][0-9]*$' || { echo "ERREUR: version_code invalide ($IN_VCODE)"; exit 1; }
+          if [ -n "$IN_REQUEST_ID" ]; then
+            echo "$IN_REQUEST_ID" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' || { echo "ERREUR: request_id invalide"; exit 1; }
+          fi
+          case "$IN_STACK" in
+            web-pwa|capacitor|kotlin-java|flutter-dart|native-ndk) ;;
+            *) echo "ERREUR: stack non pris en charge ($IN_STACK)"; exit 1 ;;
+          esac
+          if [ -n "$IN_HTML" ]; then
+            export KG_STUDIO_HTML="$IN_HTML"
+            node scripts/stage-external-html.mjs \
+              --slug "$IN_SLUG" \
+              --app-id "$IN_APP_ID" \
+              --name "$IN_NAME" \
+              --version-name "$IN_VNAME" \
+              --version-code "$IN_VCODE" \
+              --signature "$IN_SIG" \
+              --output "$RUNNER_TEMP/kg-studio-source"
+            echo "external_html=true" >> "$GITHUB_OUTPUT"
+          else
+            [ -d "apps/$IN_SLUG" ] || { echo "ERREUR: HTML absent et apps/$IN_SLUG introuvable"; exit 1; }
+            echo "external_html=false" >> "$GITHUB_OUTPUT"
+          fi
           {
             echo "app_id=$IN_APP_ID"
             echo "slug=$IN_SLUG"
@@ -80,6 +117,13 @@ jobs:
             echo "stack=$IN_STACK"
             echo "signature=$IN_SIG"
           } >> "$GITHUB_OUTPUT"
+      - name: Conserver temporairement le HTML externe
+        if: steps.vars.outputs.external_html == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kg-studio-source-${{ github.run_id }}
+          path: ${{ runner.temp }}/kg-studio-source/
+          retention-days: 1
 
   build-web-pwa:
     name: "2. Build Web / PWA"
@@ -91,15 +135,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Récupérer le HTML envoyé par KG-Studio
+        if: needs.validate.outputs.external_html == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: kg-studio-source-${{ github.run_id }}
+          path: ${{ runner.temp }}/kg-studio-source
       - name: Empaqueter bundle Web/PWA
         env:
           SLUG: ${{ needs.validate.outputs.slug }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
+          EXTERNAL_HTML: ${{ needs.validate.outputs.external_html }}
         run: |
           set -euo pipefail
           mkdir -p out/core out/apps
           cp -r core/. out/core/
-          cp -r "apps/${SLUG}" "out/apps/${SLUG}"
+          if [ "$EXTERNAL_HTML" = "true" ]; then
+            cp -r "$RUNNER_TEMP/kg-studio-source/apps/${SLUG}" "out/apps/${SLUG}"
+          else
+            cp -r "apps/${SLUG}" "out/apps/${SLUG}"
+          fi
           sha256sum "out/apps/${SLUG}/config.json" > out/build.sha256
           echo "Build Web/PWA prêt pour ${APP_ID}" > out/BUILD_INFO.txt
       - uses: actions/upload-artifact@v4
@@ -121,6 +176,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Récupérer le HTML envoyé par KG-Studio
+        if: needs.validate.outputs.external_html == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: kg-studio-source-${{ github.run_id }}
+          path: ${{ runner.temp }}/kg-studio-source
 
       - name: Configurer le SDK Android (pré-installé)
         run: |
@@ -131,8 +192,12 @@ jobs:
           echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || [ "$?" -eq 141 ]
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          else
+            echo "ERREUR: sdkmanager introuvable dans $SDK" >&2
+            exit 1
           fi
 
       - name: Préparer Capacitor, plugins natifs et permissions
@@ -143,12 +208,17 @@ jobs:
           VERSION_NAME: ${{ needs.validate.outputs.version_name }}
           VERSION_CODE: ${{ needs.validate.outputs.version_code }}
           SIGNATURE: ${{ needs.validate.outputs.signature }}
+          EXTERNAL_HTML: ${{ needs.validate.outputs.external_html }}
         run: |
           set -euo pipefail
           rm -rf cap-build out
           mkdir -p cap-build/www/core out
 
-          cp -r "apps/${SLUG}/." cap-build/www/
+          if [ "$EXTERNAL_HTML" = "true" ]; then
+            cp -r "$RUNNER_TEMP/kg-studio-source/apps/${SLUG}/." cap-build/www/
+          else
+            cp -r "apps/${SLUG}/." cap-build/www/
+          fi
           cp -r core/. cap-build/www/core/
 
           if [ -f cap-build/www/index.html ]; then
@@ -250,15 +320,29 @@ jobs:
           VERSION_NAME: ${{ needs.validate.outputs.version_name }}
           VERSION_CODE: ${{ needs.validate.outputs.version_code }}
           SIGNATURE: ${{ needs.validate.outputs.signature }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           cd cap-build/android
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
+          node "$GITHUB_WORKSPACE/scripts/configure-android-signing.mjs" \
+            --gradle-file app/build.gradle \
+            --keystore-file app/kg-release.keystore
+          if [ -f app/kg-release.keystore ]; then
+            ./gradlew assembleRelease bundleRelease --no-daemon
+          fi
           cd ../..
           APK_SRC="cap-build/android/app/build/outputs/apk/debug/app-debug.apk"
           [ -f "$APK_SRC" ] || { echo "ERREUR: APK introuvable ($APK_SRC)"; exit 1; }
           cp "$APK_SRC" "out/${SLUG}-debug.apk"
+          if [ -f "cap-build/android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp "cap-build/android/app/build/outputs/apk/release/app-release.apk" "out/${SLUG}-release.apk"
+            cp "cap-build/android/app/build/outputs/bundle/release/app-release.aab" "out/${SLUG}-release.aab"
+          fi
           sha256sum "out/${SLUG}-debug.apk" > out/build.sha256
           {
             echo "app_id=${APP_ID}"
@@ -266,6 +350,11 @@ jobs:
             echo "version=${VERSION_NAME} (${VERSION_CODE})"
             echo "signature=${SIGNATURE}"
             echo "plugins=local-notifications,geolocation,haptics,native-biometric"
+            if [ -f "out/${SLUG}-release.aab" ]; then
+              echo "release=signed APK and AAB"
+            else
+              echo "release=not built; configure all four ANDROID_* signing secrets"
+            fi
           } > out/BUILD_INFO.txt
 
       - uses: actions/upload-artifact@v4
@@ -276,26 +365,157 @@ jobs:
   build-other-native:
     name: "2. Build Stack Native (Kotlin/Flutter/NDK)"
     needs: validate
-    if: needs.validate.outputs.stack != 'web-pwa' && needs.validate.outputs.stack != 'capacitor'
+    if: contains(fromJSON('["kotlin-java","flutter-dart","native-ndk"]'), needs.validate.outputs.stack)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - env:
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - uses: subosito/flutter-action@v2
+        if: needs.validate.outputs.stack == 'flutter-dart'
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+      - name: Récupérer le HTML envoyé par KG-Studio
+        if: needs.validate.outputs.external_html == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: kg-studio-source-${{ github.run_id }}
+          path: ${{ runner.temp }}/kg-studio-source
+      - name: Installer SDK et NDK Android
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "$SDK/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK/platform-tools" >> "$GITHUB_PATH"
+          if [ -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || [ "$?" -eq 141 ]
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-35" "build-tools;35.0.0" \
+              "ndk;27.0.12077973" "cmake;3.22.1" > /dev/null
+          else
+            echo "ERREUR: sdkmanager introuvable dans $SDK" >&2
+            exit 1
+          fi
+      - name: Préparer et compiler Kotlin ou NDK
+        if: needs.validate.outputs.stack != 'flutter-dart'
+        env:
           STACK: ${{ needs.validate.outputs.stack }}
           SLUG: ${{ needs.validate.outputs.slug }}
           APP_ID: ${{ needs.validate.outputs.app_id }}
+          APP_NAME: ${{ needs.validate.outputs.name }}
+          VERSION_NAME: ${{ needs.validate.outputs.version_name }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          EXTERNAL_HTML: ${{ needs.validate.outputs.external_html }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          mkdir -p out
-          echo "ready:${STACK}:${APP_ID} (apps/${SLUG})" > out/BUILD_INFO.txt
-          if [ "$STACK" = "kotlin-java" ] && [ -f "apps/${SLUG}/gradlew" ]; then
-            cd "apps/${SLUG}" && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
-            find . -name "*.apk" -exec cp {} ../../out/ \;
+          APP_SOURCE="apps/${SLUG}"
+          if [ "$EXTERNAL_HTML" = "true" ]; then
+            APP_SOURCE="$RUNNER_TEMP/kg-studio-source/apps/${SLUG}"
           fi
+          node scripts/prepare-android-build.mjs \
+            --stack "$STACK" \
+            --slug "$SLUG" \
+            --app-id "$APP_ID" \
+            --name "$APP_NAME" \
+            --version-name "$VERSION_NAME" \
+            --version-code "$VERSION_CODE" \
+            --source-dir "$APP_SOURCE" \
+            --output "$RUNNER_TEMP/kg-android"
+          node scripts/configure-android-signing.mjs \
+            --gradle-file "$RUNNER_TEMP/kg-android/app/build.gradle.kts" \
+            --keystore-file "$RUNNER_TEMP/kg-android/app/kg-release.keystore"
+          mkdir -p out
+          cd "$RUNNER_TEMP/kg-android"
+          gradle assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/out/${SLUG}-debug.apk"
+          if [ -f app/kg-release.keystore ]; then
+            gradle assembleRelease bundleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/out/${SLUG}-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/out/${SLUG}-release.aab"
+          fi
+      - name: Préparer et compiler Flutter
+        if: needs.validate.outputs.stack == 'flutter-dart'
+        env:
+          SLUG: ${{ needs.validate.outputs.slug }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          APP_NAME: ${{ needs.validate.outputs.name }}
+          VERSION_NAME: ${{ needs.validate.outputs.version_name }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          EXTERNAL_HTML: ${{ needs.validate.outputs.external_html }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$RUNNER_TEMP/kg-flutter"
+          FLUTTER_PROJECT_NAME="${SLUG//-/_}"
+          APP_SOURCE="apps/${SLUG}"
+          if [ "$EXTERNAL_HTML" = "true" ]; then
+            APP_SOURCE="$RUNNER_TEMP/kg-studio-source/apps/${SLUG}"
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          flutter create --platforms=android --project-name "$FLUTTER_PROJECT_NAME" --org com.kelegn "$BUILD_DIR"
+          node scripts/prepare-android-build.mjs \
+            --stack flutter-dart \
+            --slug "$SLUG" \
+            --app-id "$APP_ID" \
+            --name "$APP_NAME" \
+            --version-name "$VERSION_NAME" \
+            --version-code "$VERSION_CODE" \
+            --source-dir "$APP_SOURCE" \
+            --output "$BUILD_DIR"
+          node "$GITHUB_WORKSPACE/scripts/configure-android-signing.mjs" \
+            --gradle-file "$BUILD_DIR/android/app/build.gradle" \
+            --keystore-file "$BUILD_DIR/android/app/kg-release.keystore"
+          cd "$BUILD_DIR"
+          flutter pub get
+          flutter build apk --debug
+          if [ -f android/app/kg-release.keystore ]; then
+            flutter build apk --release --build-name "$VERSION_NAME" --build-number "$VERSION_CODE"
+            flutter build appbundle --release --build-name "$VERSION_NAME" --build-number "$VERSION_CODE"
+            cp build/app/outputs/flutter-apk/app-release.apk "$GITHUB_WORKSPACE/out/${SLUG}-release.apk"
+            cp build/app/outputs/bundle/release/app-release.aab "$GITHUB_WORKSPACE/out/${SLUG}-release.aab"
+          fi
+          cp build/app/outputs/flutter-apk/app-debug.apk "$GITHUB_WORKSPACE/out/${SLUG}-debug.apk"
+      - name: Préparer les métadonnées de build
+        env:
+          STACK: ${{ needs.validate.outputs.stack }}
+          SLUG: ${{ needs.validate.outputs.slug }}
+          APP_ID: ${{ needs.validate.outputs.app_id }}
+          VERSION_NAME: ${{ needs.validate.outputs.version_name }}
+          VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+          SIGNATURE: ${{ needs.validate.outputs.signature }}
+        run: |
+          set -euo pipefail
+          sha256sum "out/${SLUG}-debug.apk" > out/build.sha256
+          {
+            echo "stack=${STACK}"
+            echo "app_id=${APP_ID}"
+            echo "slug=${SLUG}"
+            echo "version=${VERSION_NAME} (${VERSION_CODE})"
+            echo "signature=${SIGNATURE}"
+            if [ -f "out/${SLUG}-release.aab" ]; then
+              echo "release=signed APK and AAB"
+            else
+              echo "release=not built; configure all four ANDROID_* signing secrets"
+            fi
+          } > out/BUILD_INFO.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ needs.validate.outputs.stack }}-${{ needs.validate.outputs.slug }}
