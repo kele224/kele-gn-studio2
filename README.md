@@ -15,6 +15,7 @@ Dépôt modulaire (Template Repository + Plugins) destiné à générer des appl
 - `apps/<slug>/` : applications générées et isolées
 - `scripts/create-app.mjs` : script d'initialisation sécurisé (UTF-8, anti-écrasement)
 - `scripts/prepare-android-build.mjs` : prépare les projets Android natifs temporaires depuis `apps/<slug>/`
+- `services/studio-api/` : backend Node sans dépendances, client navigateur et image Docker pour KG-Studio
 - `.github/workflows/create-app.yml` : création d'une app depuis Actions ou API
 - `.github/workflows/kg-studio-build.yml` : pipeline multi-stacks
 
@@ -30,7 +31,37 @@ Les quatre stacks produisent une APK debug. Elles produisent aussi une APK et un
 
 KG-Studio envoie son HTML autonome au workflow `KG-Studio Build (Multi-Stack)` via l'événement `repository_dispatch` (`kg-studio-build`). Le workflow valide le projet, crée un workspace temporaire, compile et conserve les artefacts GitHub Actions pour une journée. Il ne crée ni ne modifie `apps/<slug>/` et ne pousse aucun commit. Le champ `html` contient un document HTML complet, avec CSS et JavaScript intégrés, limité à 24 Kio pour tenir dans la limite de taille GitHub après encodage JSON. Les assets séparés et les projets source natifs ne sont pas inclus dans ce contrat.
 
-Le backend de KG-Studio doit s'authentifier avec un jeton d'installation GitHub App à courte durée de vie ayant `Contents: write` pour déclencher le dépôt et `Actions: read` pour suivre le build/télécharger l'artefact; ne jamais placer de jeton GitHub dans le HTML ou le navigateur. Envoyer le corps suivant à `POST https://api.github.com/repos/kele224/kele-gn-studio2/dispatches` avec `Accept: application/vnd.github+json` et `X-GitHub-Api-Version: 2022-11-28` :
+Le backend est fourni dans `services/studio-api/`; il crée un jeton d'installation GitHub App à courte durée de vie (`Contents: write`, `Actions: read`). La page du Studio ne reçoit jamais de jeton GitHub.
+
+Déploie le conteneur avec Node.js 22 et HTTPS (contexte Docker : racine du dépôt, Dockerfile : `services/studio-api/Dockerfile`). Configure ces variables **dans l'hébergeur**, jamais dans le HTML :
+
+- `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` : identifiants de la GitHub App installée sur le dépôt.
+- `KG_STUDIO_PASSWORD` : mot de passe Studio hashé avec scrypt (au moins 14 caractères). Génère le hash localement sans l'ajouter au dépôt :
+
+```sh
+read -rsp 'Mot de passe Studio: ' KG_STUDIO_PASSWORD_INPUT; echo
+export KG_STUDIO_PASSWORD_INPUT
+node services/studio-api/setup-password.mjs
+unset KG_STUDIO_PASSWORD_INPUT
+```
+
+- `KG_STUDIO_SESSION_SECRET` : clé aléatoire d'au moins 32 octets pour signer les sessions temporaires.
+- `KG_STUDIO_ALLOWED_ORIGIN` : origine HTTPS exacte qui sert le Studio, sans chemin (par exemple `https://studio.example.com`).
+- `GITHUB_OWNER`, `GITHUB_REPOSITORY`, `GITHUB_BRANCH` (facultatifs; valeurs par défaut : `kele224`, `kele-gn-studio2`, `main`).
+- `KG_STUDIO_TRUST_PROXY=true` uniquement si un reverse proxy de confiance remplace `X-Forwarded-For`; sinon garde `false`.
+- `PORT` (facultatif; valeur par défaut : `8080`).
+
+L'API propose `POST /api/session` (connexion), `POST /api/builds` (déclenchement), `GET /api/builds/{request_id}` (suivi), `GET /api/builds/{request_id}/artifacts/{artifact_id}` (ZIP de build), `GET /studio-integration.mjs` (adaptateur pour le Studio fourni) et `GET /healthz`. L'adaptateur désactive le PAT local, empêche l'ancien bouton d'écrire dans `apps/`, ajoute le choix des stacks, demande le mot de passe et soumet le HTML assemblé depuis `localStorage`.
+
+Après le déploiement, ajoute cette ligne **après le script existant du Studio et avant `</body>`**; remplace le domaine par celui du backend :
+
+```html
+<script type="module" src="https://api.example.com/studio-integration.mjs"></script>
+```
+
+Le Studio doit être servi depuis `KG_STUDIO_ALLOWED_ORIGIN` en HTTPS. L'adaptateur ne garde la session qu'en mémoire; il n'expose ni PAT GitHub ni clé GitHub App au navigateur. Les assets séparés sont intégrés aux balises `<style>` et `<script>` locales lorsqu'ils sont présents dans le projet de Studio.
+
+Pour les appels directs au workflow, le corps `repository_dispatch` attendu est le suivant :
 
 ```json
 {
