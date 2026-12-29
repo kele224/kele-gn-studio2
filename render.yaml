@@ -7,11 +7,7 @@ services:
     healthCheckPath: /healthz
     autoDeploy: true
     envVars:
-      - key: GITHUB_APP_ID
-        sync: false
-      - key: GITHUB_APP_INSTALLATION_ID
-        sync: false
-      - key: GITHUB_APP_PRIVATE_KEY
+      - key: GITHUB_TOKEN
         sync: false
       - key: KG_STUDIO_PASSWORD
         sync: false

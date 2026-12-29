@@ -1,7 +1,3 @@
-import {
-  createSign,
-  createHash
-} from "node:crypto";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -22,7 +18,6 @@ const BODY_LIMIT = 60 * 1024;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 8;
 const loginAttempts = new Map();
-let cachedInstallationToken;
 
 function requiredEnv(name) {
   const value = process.env[name];
@@ -31,9 +26,7 @@ function requiredEnv(name) {
 }
 
 const config = {
-  appId: requiredEnv("GITHUB_APP_ID"),
-  installationId: requiredEnv("GITHUB_APP_INSTALLATION_ID"),
-  privateKey: requiredEnv("GITHUB_APP_PRIVATE_KEY").replaceAll("\\n", "\n"),
+  githubToken: requiredEnv("GITHUB_TOKEN"),
   owner: process.env.GITHUB_OWNER || "kele224",
   repository: process.env.GITHUB_REPOSITORY || "kele-gn-studio2",
   branch: process.env.GITHUB_BRANCH || "main",
@@ -128,25 +121,6 @@ function requireSession(request) {
   }
 }
 
-function base64Url(value) {
-  return Buffer.from(value).toString("base64url");
-}
-
-function createAppJwt() {
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${base64Url(JSON.stringify({
-    iat: now - 60,
-    exp: now + 8 * 60,
-    iss: config.appId
-  }))}`;
-  const signer = createSign("RSA-SHA256");
-  signer.update(unsigned);
-  signer.end();
-  return `${unsigned}.${signer.sign(config.privateKey).toString("base64url")}`;
-}
-
-createAppJwt();
-
 async function githubRequest(path, token, options = {}) {
   const response = await fetch(`${GITHUB_API}${path}`, {
     ...options,
@@ -167,37 +141,12 @@ async function githubRequest(path, token, options = {}) {
   return response;
 }
 
-async function installationToken() {
-  if (cachedInstallationToken && cachedInstallationToken.expiresAt > Date.now() + 60_000) {
-    return cachedInstallationToken.value;
-  }
-  const appJwt = createAppJwt();
-  const response = await githubRequest(
-    `/app/installations/${encodeURIComponent(config.installationId)}/access_tokens`,
-    appJwt,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        permissions: {
-          actions: "read",
-          contents: "write"
-        }
-      })
-    }
-  );
-  const result = await response.json();
-  if (!result.token || !result.expires_at) {
-    throw new Error("GitHub App n'a pas retourné de jeton d'installation valide.");
-  }
-  cachedInstallationToken = {
-    value: result.token,
-    expiresAt: Date.parse(result.expires_at)
-  };
-  return result.token;
+function githubToken() {
+  return config.githubToken;
 }
 
 async function dispatchBuild(payload) {
-  const token = await installationToken();
+  const token = githubToken();
   await githubRequest(
     `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/dispatches`,
     token,
@@ -212,7 +161,7 @@ async function dispatchBuild(payload) {
 }
 
 async function findBuildRun(requestId) {
-  const token = await installationToken();
+  const token = githubToken();
   const response = await githubRequest(
     `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/actions/runs?event=repository_dispatch&per_page=100`,
     token
@@ -223,7 +172,7 @@ async function findBuildRun(requestId) {
 }
 
 async function listArtifacts(runId) {
-  const token = await installationToken();
+  const token = githubToken();
   const response = await githubRequest(
     `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/actions/runs/${runId}/artifacts`,
     token
@@ -239,7 +188,7 @@ async function downloadArtifact(response, runId, artifactId) {
   if (!artifact) {
     throw Object.assign(new Error("Artefact introuvable ou expiré."), { status: 404 });
   }
-  const token = await installationToken();
+  const token = githubToken();
   const githubResponse = await githubRequest(
     `/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repository)}/actions/artifacts/${artifact.id}/zip`,
     token

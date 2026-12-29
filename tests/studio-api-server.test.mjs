@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import test from "node:test";
@@ -21,14 +20,11 @@ async function unusedPort() {
 test("serves the Studio client and authenticates without returning GitHub credentials", async (t) => {
   const port = await unusedPort();
   const origin = "https://studio.example.test";
-  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const child = spawn(process.execPath, ["services/studio-api/server.mjs"], {
     cwd: root,
     env: {
       ...process.env,
-      GITHUB_APP_ID: "1",
-      GITHUB_APP_INSTALLATION_ID: "2",
-      GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      GITHUB_TOKEN: "test-github-pat",
       KG_STUDIO_PASSWORD: await hashStudioPassword("studio-password-long-enough"),
       KG_STUDIO_SESSION_SECRET: "test-session-secret-with-more-than-thirty-two-bytes",
       KG_STUDIO_ALLOWED_ORIGIN: origin,
@@ -69,7 +65,7 @@ test("serves the Studio client and authenticates without returning GitHub creden
   const session = await login.json();
   assert.ok(session.token);
   assert.equal(session.expires_in, 7200);
-  assert.equal(JSON.stringify(session).includes("GITHUB_APP"), false);
+  assert.equal(JSON.stringify(session).includes("GITHUB_TOKEN"), false);
 
   const rejectedOrigin = await fetch(`http://127.0.0.1:${port}/api/session`, {
     method: "POST",

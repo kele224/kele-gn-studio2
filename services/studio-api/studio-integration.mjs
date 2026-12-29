@@ -184,7 +184,7 @@ function install() {
   }
   const tokenCard = tokenInput?.closest(".card");
   if (tokenCard) tokenCard.hidden = true;
-  blockLegacyAction("btnTestGithub", "Le PAT GitHub local est désactivé; le backend utilise une GitHub App.");
+  blockLegacyAction("btnTestGithub", "Le PAT GitHub local est désactivé; le backend utilise le token PAT configuré sur le serveur.");
   blockLegacyAction("btnPushOnly", "L'envoi direct vers apps/ est désactivé. Utilise « Envoyer & Compiler ».");
 
   const buildButton = document.getElementById("btnPushAndBuild");

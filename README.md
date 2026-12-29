@@ -31,13 +31,13 @@ Les quatre stacks produisent une APK debug. Elles produisent aussi une APK et un
 
 KG-Studio envoie son HTML autonome au workflow `KG-Studio Build (Multi-Stack)` via l'événement `repository_dispatch` (`kg-studio-build`). Le workflow valide le projet, crée un workspace temporaire, compile et conserve les artefacts GitHub Actions pour une journée. Il ne crée ni ne modifie `apps/<slug>/` et ne pousse aucun commit. Le champ `html` contient un document HTML complet, avec CSS et JavaScript intégrés, limité à 24 Kio pour tenir dans la limite de taille GitHub après encodage JSON. Les assets séparés et les projets source natifs ne sont pas inclus dans ce contrat.
 
-Le backend est fourni dans `services/studio-api/`; il crée un jeton d'installation GitHub App à courte durée de vie (`Contents: write`, `Actions: read`). La page du Studio ne reçoit jamais de jeton GitHub.
+Le backend est fourni dans `services/studio-api/`; il garde un Personal Access Token GitHub uniquement dans les variables d'environnement du serveur. La page du Studio ne reçoit jamais ce jeton.
 
 Déploie le conteneur avec Node.js 22 et HTTPS (contexte Docker : racine du dépôt, Dockerfile : `services/studio-api/Dockerfile`). Configure ces variables **dans l'hébergeur**, jamais dans le HTML :
 
 Pour Render, utilise le blueprint [`render.yaml`](render.yaml) depuis le tableau de bord Render (`New` -> `Blueprint`). Il configure le conteneur Docker, `/healthz`, le dépôt GitHub et le proxy HTTPS. Les variables marquées `sync: false` doivent être renseignées dans Render avant la première mise en ligne.
 
-- `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` : identifiants de la GitHub App installée sur le dépôt.
+- `GITHUB_TOKEN` : Personal Access Token GitHub limité au dépôt `kele224/kele-gn-studio2`, avec `Actions: read/write` et `Contents: write` pour un PAT fine-grained, ou les scopes `repo` et `workflow` pour un classic PAT.
 - `KG_STUDIO_PASSWORD` : mot de passe Studio hashé avec scrypt (au moins 14 caractères). Génère le hash localement sans l'ajouter au dépôt :
 
 ```sh
@@ -61,7 +61,7 @@ Après le déploiement, ajoute cette ligne **après le script existant du Studio
 <script type="module" src="https://api.example.com/studio-integration.mjs"></script>
 ```
 
-Le Studio doit être servi depuis `KG_STUDIO_ALLOWED_ORIGIN` en HTTPS. L'adaptateur ne garde la session qu'en mémoire; il n'expose ni PAT GitHub ni clé GitHub App au navigateur. Les assets séparés sont intégrés aux balises `<style>` et `<script>` locales lorsqu'ils sont présents dans le projet de Studio.
+Le Studio doit être servi depuis `KG_STUDIO_ALLOWED_ORIGIN` en HTTPS. L'adaptateur ne garde la session qu'en mémoire; il n'expose jamais le PAT GitHub au navigateur. Les assets séparés sont intégrés aux balises `<style>` et `<script>` locales lorsqu'ils sont présents dans le projet de Studio.
 
 Pour les appels directs au workflow, le corps `repository_dispatch` attendu est le suivant :
 
