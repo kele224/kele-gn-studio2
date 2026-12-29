@@ -35,6 +35,8 @@ Le backend est fourni dans `services/studio-api/`; il crée un jeton d'installat
 
 Déploie le conteneur avec Node.js 22 et HTTPS (contexte Docker : racine du dépôt, Dockerfile : `services/studio-api/Dockerfile`). Configure ces variables **dans l'hébergeur**, jamais dans le HTML :
 
+Pour Render, utilise le blueprint [`render.yaml`](render.yaml) depuis le tableau de bord Render (`New` -> `Blueprint`). Il configure le conteneur Docker, `/healthz`, le dépôt GitHub et le proxy HTTPS. Les variables marquées `sync: false` doivent être renseignées dans Render avant la première mise en ligne.
+
 - `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` : identifiants de la GitHub App installée sur le dépôt.
 - `KG_STUDIO_PASSWORD` : mot de passe Studio hashé avec scrypt (au moins 14 caractères). Génère le hash localement sans l'ajouter au dépôt :
 

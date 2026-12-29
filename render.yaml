@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: kg-studio-api
+    runtime: docker
+    dockerfilePath: ./services/studio-api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: GITHUB_APP_ID
+        sync: false
+      - key: GITHUB_APP_INSTALLATION_ID
+        sync: false
+      - key: GITHUB_APP_PRIVATE_KEY
+        sync: false
+      - key: KG_STUDIO_PASSWORD
+        sync: false
+      - key: KG_STUDIO_SESSION_SECRET
+        generateValue: true
+      - key: KG_STUDIO_ALLOWED_ORIGIN
+        sync: false
+      - key: KG_STUDIO_TRUST_PROXY
+        value: "true"
+      - key: GITHUB_OWNER
+        value: kele224
+      - key: GITHUB_REPOSITORY
+        value: kele-gn-studio2
+      - key: GITHUB_BRANCH
+        value: main
+      - key: PORT
+        value: "8080"
