@@ -18,7 +18,7 @@ services:
       - key: KG_STUDIO_SESSION_SECRET
         generateValue: true
       - key: KG_STUDIO_ALLOWED_ORIGIN
-        sync: false
+        value: "https://kele224.github.io"
       - key: KG_STUDIO_TRUST_PROXY
         value: "true"
       - key: GITHUB_OWNER
